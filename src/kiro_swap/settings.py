@@ -21,13 +21,12 @@ from .fsutil import atomic_write_text, ensure_dir
 
 SCHEMA_VERSION = 1
 _INT_RE = re.compile(r"-?[0-9]+")
-_TRUE = ("true", "1", "yes", "on")
-_FALSE = ("false", "0", "no", "off")
+MAX_INT_TEXT = 12  # longest digit string a key can need (hi is 86400); bounds int() against huge input
 
 
 @dataclass(frozen=True)
 class Key:
-    """One setting: `kind` is int, bool or choice; `lo`/`hi` bound an int."""
+    """One setting: `kind` is int or choice; `lo`/`hi` bound an int."""
 
     kind: str
     default: Any
@@ -38,20 +37,17 @@ class Key:
     def describe(self) -> str:
         if self.kind == "int":
             return f"an integer from {self.lo} to {self.hi}"
-        if self.kind == "bool":
-            return "true or false"
         return "one of " + ", ".join(self.choices)
 
 
-# kswap-only keys (design Data Model); phase 2 adds autoswitch.*.
-# backups.keep starts at 5 because kirodb never prunes below that many backups.
+# Only keys something reads (phase 2 adds autoswitch.*). usage.cacheSeconds: cli._ttl;
+# strategy.default: cli._strategy. backups.keep starts at 5 because kirodb never prunes below
+# that many backups; the switch path does not read it yet (Ruling in the TK-011 fix delivery:
+# the coordinator wires switch_to(backups_keep=...) after the merge).
 KEYS: Mapping[str, Key] = {
     "usage.cacheSeconds": Key("int", 300, lo=0, hi=86400),
     "strategy.default": Key("choice", "rotate", choices=("rotate", "best", "next-available")),
     "backups.keep": Key("int", 5, lo=5, hi=100),
-    "updates.check": Key("bool", True),
-    "ui.theme": Key("choice", "auto", choices=("dark", "light", "auto")),
-    "ui.orgTag": Key("choice", "auto", choices=("auto", "on", "off")),
 }
 
 
@@ -96,9 +92,6 @@ def _check(key: str, value: Any) -> Any:
     if spec.kind == "int":
         if isinstance(value, bool) or not isinstance(value, int) or not spec.lo <= value <= spec.hi:
             raise ConfigError(f"{key}: must be {spec.describe()}")
-    elif spec.kind == "bool":
-        if not isinstance(value, bool):
-            raise ConfigError(f"{key}: must be {spec.describe()}")
     elif value not in spec.choices:
         raise ConfigError(f"{key}: must be {spec.describe()}")
     return value
@@ -109,9 +102,7 @@ def _parse(key: str, raw: str) -> Any:
     spec = _spec(key)
     text = raw.strip()
     if spec.kind == "int":
-        value: Any = int(text) if _INT_RE.fullmatch(text) else None
-    elif spec.kind == "bool":
-        value = True if text.lower() in _TRUE else False if text.lower() in _FALSE else None
+        value: Any = int(text) if _INT_RE.fullmatch(text) and len(text) <= MAX_INT_TEXT else None
     else:
         value = text
     return _check(key, value)
@@ -126,6 +117,8 @@ def load(path: Path | None = None) -> Settings:
         return Settings()
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path} is not valid UTF-8 text (is it corrupted?)") from exc
     try:
         raw = json.loads(text)
     except ValueError as exc:

@@ -9,22 +9,26 @@ and without `force` skips accounts that already exist.
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
 from . import paths
-from .exceptions import ConfigError, MixedTokenTypes, ValidationError
-from .fsutil import atomic_write_text, read_json
-from .kirodb import validate_rows
+from .exceptions import ConfigError, DbError, MixedTokenTypes, StoreError, ValidationError
+from .fsutil import atomic_write_text
+from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
 from .store import Roster, Store
+from .usage import parse_timestamp
 
 FORMAT_VERSION = 1
 STDOUT = "-"
+MAX_IMPORT_BYTES = 64 * 1024 * 1024  # an export of a few hundred accounts is well under 1 MiB
 _ROW_GROUPS = ("auth_kv", "state")
 _STDOUT_WARNING = (
     "the export on stdout holds login credentials in plain text (tokens and client secrets); "
@@ -53,7 +57,7 @@ def _now() -> str:
 # --- export -------------------------------------------------------------------------
 
 
-def _entry(store: Store, acct: Account) -> dict[str, Any]:
+def _entry(acct: Account, rows: AccountRows) -> dict[str, Any]:
     out: dict[str, Any] = {
         "number": acct.number,
         "email": acct.email,
@@ -69,8 +73,31 @@ def _entry(store: Store, acct: Account) -> dict[str, Any]:
                                 ("priority", acct.priority, 0), ("threshold", acct.threshold, None)):
         if value != default:
             out[key] = value
-    out["rows"] = store.read_slot(acct).to_dict()
+    out["rows"] = rows.to_dict()
     return out
+
+
+def _live_if_fresher(slot: AccountRows, acct: Account, kiro_db: Path) -> AccountRows:
+    """The login kiro-cli holds now when it is this account's (same registration and token type) and
+    expires no earlier than the slot (kiro-cli renews the token without telling the slot); else the slot.
+    Read-only; a missing or unreadable database is not an error here, the slot is simply used."""
+    try:
+        live = read_account_rows(kiro_db)
+        validate_rows(live)
+        live_expiry, slot_expiry = parse_timestamp(live.expires_at), parse_timestamp(slot.expires_at)
+        same = live.fingerprint == acct.fingerprint and live.token_types() == (acct.token_type,)
+    except (DbError, ValidationError):
+        return slot
+    if same and live_expiry is not None and (slot_expiry is None or live_expiry >= slot_expiry):
+        return live
+    return slot
+
+
+def _rows_to_export(store: Store, roster: Roster, acct: Account, kiro_db: Path | None) -> AccountRows:
+    slot = store.read_slot(acct)
+    if kiro_db is None or roster.active != acct.number:
+        return slot
+    return _live_if_fresher(slot, acct, kiro_db)
 
 
 def export_accounts(
@@ -80,11 +107,13 @@ def export_accounts(
     print_secrets: bool = False,
     account: str | None = None,
     stdout: TextIO | None = None,
+    kiro_db: Path | None = None,
 ) -> ExportSummary:
     """Write every account (or just `account`) to `out`; `-` or None means stdout.
 
-    The slot files are the source: the live login of the active account is not read
-    here, so its slot may be older than the database if kiro-cli refreshed the token."""
+    The slot files are the source, except for the active account: when `kiro_db` holds that
+    account's login with a token as new or newer, that one is exported (the file is a login for
+    another machine, so a stale token is what would be carried). The database is only read."""
     to_stdout = out is None or str(out) == STDOUT
     if to_stdout and not print_secrets:
         raise ValidationError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
@@ -92,7 +121,7 @@ def export_accounts(
     if not roster.accounts:
         raise ConfigError("no accounts to export: none are managed yet")
     chosen = [store.resolve(roster, account)] if account is not None else [roster.accounts[n] for n in roster.sequence]
-    envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), "accounts": [_entry(store, a) for a in chosen]}
+    envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), "accounts": [_entry(a, _rows_to_export(store, roster, a, kiro_db)) for a in chosen]}
     text = json.dumps(envelope, indent=2, ensure_ascii=False) + "\n"
     if to_stdout:
         (stdout or sys.stdout).write(text)
@@ -121,7 +150,7 @@ class _Incoming:
     disabled: bool
     priority: int
     threshold: float | None
-    rows: AccountRows
+    rows: AccountRows = field(repr=False)  # tokens and client secrets: never in a repr
 
 
 def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
@@ -186,11 +215,25 @@ def _check_unique(items: list[_Incoming]) -> None:
             seen[kind].add(value)
 
 
+def _read_text(src: Path) -> str:
+    """The file's text: regular files only (never /dev/zero or a FIFO) and at most MAX_IMPORT_BYTES."""
+    fd = os.open(src, os.O_RDONLY | os.O_NONBLOCK)  # NONBLOCK: opening a FIFO must not wait for a writer
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValidationError(f"{src} is not a regular file")
+        data = handle.read(MAX_IMPORT_BYTES + 1)
+    if len(data) > MAX_IMPORT_BYTES:
+        raise ValidationError(f"{src} is larger than {MAX_IMPORT_BYTES // 2**20} MiB: not an export file")
+    return data.decode("utf-8")
+
+
 def _read_file(src: Path) -> list[_Incoming]:
     try:
-        raw = read_json(src)
+        raw = json.loads(_read_text(src))
     except (OSError, UnicodeDecodeError) as exc:
         raise ValidationError(f"cannot read {src}: {getattr(exc, 'strerror', None) or 'unreadable'}") from exc
+    except ValueError as exc:
+        raise ValidationError(f"{src} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValidationError("the file must hold a JSON object")
     version = raw.get("schemaVersion")
@@ -261,12 +304,32 @@ def _apply(store: Store, roster: Roster, items: list[_Incoming], force: bool) ->
 
 def import_accounts(store: Store, src: Path, *, force: bool = False) -> ImportSummary:
     """Add the accounts of an export file. The file is validated completely first; any
-    problem raises ValidationError and nothing is written."""
+    problem raises ValidationError and nothing is written.
+
+    Order under the lock: a copy of every login `force` is about to replace goes to unclaimed/, then
+    the slot files, then the roster. A crash before the roster is saved leaves new accounts as
+    unreferenced slot files (harmless), but for `force` it can leave a replaced slot whose fingerprint
+    no longer matches the roster: that account fails to read (StoreError) until the same
+    `kswap import --force FILE` is run again, or `kswap add` / `kswap login` saves it. Nothing is lost:
+    the replaced login is in unclaimed/ (at most UNCLAIMED_CAP are kept, oldest dropped first)."""
     items = _read_file(Path(src))
     with FileLock(paths.lock_file()):
-        roster, slots, summary = _apply(store, store.load(), items, force)
+        before = store.load()
+        roster, slots, summary = _apply(store, before, items, force)
+        for number in summary.updated:
+            _keep_a_copy(store, before.accounts[number], slots[before.accounts[number].id])
         for slot_id, rows in slots.items():
             store.write_slot(slot_id, rows)
         if slots:
-            store.save(roster)  # last: a crash before this leaves only unreferenced slot files
+            store.save(roster)
     return summary
+
+
+def _keep_a_copy(store: Store, acct: Account, incoming: AccountRows) -> None:
+    """Stash the login `incoming` will replace, unless it is the same login or the slot is unreadable."""
+    try:
+        old = store.read_slot(acct)
+    except StoreError:
+        return  # nothing readable to keep: that slot is exactly what a forced import repairs
+    if old != incoming:
+        store.stash_unclaimed(old)

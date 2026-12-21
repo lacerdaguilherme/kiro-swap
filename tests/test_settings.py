@@ -31,9 +31,7 @@ def test_st_007_ac_1_missing_file_gives_defaults_and_nothing_is_set(cfg):
     assert loaded.value("usage.cacheSeconds") == 300
     assert loaded.value("strategy.default") == "rotate"
     assert loaded.value("backups.keep") == 5
-    assert loaded.value("updates.check") is True
-    assert loaded.value("ui.theme") == "auto"
-    assert loaded.value("ui.orgTag") == "auto"
+    assert set(settings.KEYS) == {"usage.cacheSeconds", "strategy.default", "backups.keep"}  # only keys something reads
     assert not any(settings.get(cfg, item.key).is_set for item in settings.list_settings(cfg))
     assert not cfg.exists()
 
@@ -56,7 +54,7 @@ def test_st_007_ac_1_invalid_json_is_an_error_never_silent_defaults(cfg):
         '{"settings": {}}',
         '{"schemaVersion": 1, "settings": []}',
         '{"schemaVersion": 1, "settings": {"usage.cacheSeconds": 999999}}',
-        '{"schemaVersion": 1, "settings": {"updates.check": "yes"}}',
+        '{"schemaVersion": 1, "settings": {"strategy.default": "yes"}}',
     ],
 )
 def test_st_007_ac_1_a_file_with_the_wrong_shape_or_a_bad_value_is_an_error(cfg, raw):
@@ -110,12 +108,34 @@ def test_st_007_ac_1_backups_keep_never_goes_below_the_backup_floor(cfg, raw):
         settings.set_value(cfg, "backups.keep", raw)
 
 
-def test_st_007_ac_1_set_converts_booleans(cfg):
-    assert settings.set_value(cfg, "updates.check", "false").value is False
-    assert settings.set_value(cfg, "updates.check", "YES").value is True
-    with pytest.raises(ConfigError, match="updates.check"):
-        settings.set_value(cfg, "updates.check", "maybe")
-    assert _stored(cfg) == {"updates.check": True}
+def test_st_007_ac_1_set_checks_a_choice_key(cfg):
+    assert settings.set_value(cfg, "strategy.default", "best").value == "best"
+    with pytest.raises(ConfigError, match="strategy.default"):
+        settings.set_value(cfg, "strategy.default", "maybe")
+    assert _stored(cfg) == {"strategy.default": "best"}
+
+
+@pytest.mark.parametrize("key", ["updates.check", "usage.cachSecondse", "ui.orgTag"])
+def test_st_007_ac_1_dropped_keys_are_unknown_and_an_old_file_keeps_them_untouched(cfg, key):
+    with pytest.raises(ConfigError, match="unknown setting"):
+        settings.set_value(cfg, key, "dark")
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"schemaVersion": 1, "settings": {key: "dark"}}))
+    assert [u["key"] for u in settings.to_json(cfg)["unrecognized"]] == [key]
+    settings.set_value(cfg, "usage.cacheSeconds", "30")
+    assert _stored(cfg) == {key: "dark", "usage.cacheSeconds": 30}
+
+
+def test_st_007_ac_1_binary_settings_file_is_a_config_error(tmp_path):
+    cfg = tmp_path / "settings.json"
+    cfg.write_bytes(b"\xff\xfe\x00garbage")
+    with pytest.raises(ConfigError, match="UTF-8"):
+        settings.load(cfg)
+
+
+def test_st_007_ac_1_an_absurdly_long_integer_is_a_config_error_with_the_range(tmp_path):
+    with pytest.raises(ConfigError, match="usage.cacheSeconds: must be an integer from 0 to 86400"):
+        settings.set_value(tmp_path / "s.json", "usage.cacheSeconds", "9" * 5000)
 
 
 def test_st_007_ac_1_set_checks_choices_and_lists_the_allowed_ones(cfg):
@@ -142,17 +162,17 @@ def test_st_007_ac_1_unknown_key_without_a_close_match_names_no_suggestion(cfg):
 
 
 def test_st_007_ac_1_get_and_unset_also_refuse_unknown_keys(cfg):
-    with pytest.raises(ConfigError, match=r"did you mean 'ui\.theme'\?"):
-        settings.get(cfg, "ui.them")
-    with pytest.raises(ConfigError, match=r"did you mean 'ui\.theme'\?"):
-        settings.unset(cfg, "ui.them")
+    with pytest.raises(ConfigError, match=r"did you mean 'usage\.cacheSeconds'\?"):
+        settings.get(cfg, "usage.cachSeconds")
+    with pytest.raises(ConfigError, match=r"did you mean 'usage\.cacheSeconds'\?"):
+        settings.unset(cfg, "usage.cachSeconds")
 
 
 def test_st_007_ac_1_keys_unknown_to_this_version_are_kept_and_reported(cfg):
     cfg.parent.mkdir(parents=True)
     cfg.write_text(json.dumps({"schemaVersion": 1, "settings": {"usage.cachSeconds": 5, "future.key": 1}}))
-    settings.set_value(cfg, "ui.theme", "dark")
-    assert _stored(cfg) == {"usage.cachSeconds": 5, "future.key": 1, "ui.theme": "dark"}
+    settings.set_value(cfg, "strategy.default", "best")
+    assert _stored(cfg) == {"usage.cachSeconds": 5, "future.key": 1, "strategy.default": "best"}
     unrecognized = {u["key"]: u["suggestion"] for u in settings.to_json(cfg)["unrecognized"]}
     assert unrecognized == {"usage.cachSeconds": "usage.cacheSeconds", "future.key": None}
 
@@ -169,16 +189,16 @@ def test_st_007_ac_1_unset_returns_to_the_default_and_is_idempotent(cfg):
 
 
 def test_st_007_ac_1_unset_without_a_file_writes_nothing(cfg):
-    assert settings.unset(cfg, "ui.theme").value == "auto"
+    assert settings.unset(cfg, "strategy.default").value == "rotate"
     assert not cfg.exists()
 
 
 def test_st_007_ac_1_get_and_list_report_value_and_is_set(cfg):
-    settings.set_value(cfg, "ui.orgTag", "on")
-    got = settings.get(cfg, "ui.orgTag")
-    assert (got.key, got.value, got.is_set) == ("ui.orgTag", "on", True)
+    settings.set_value(cfg, "strategy.default", "best")
+    got = settings.get(cfg, "strategy.default")
+    assert (got.key, got.value, got.is_set) == ("strategy.default", "best", True)
     listed = {i.key: (i.value, i.is_set) for i in settings.list_settings(cfg)}
-    assert listed["ui.orgTag"] == ("on", True)
+    assert listed["strategy.default"] == ("best", True)
     assert listed["usage.cacheSeconds"] == (300, False)
     assert set(listed) == set(settings.KEYS)
 
@@ -201,13 +221,13 @@ def test_st_007_ac_1_to_json_matches_the_cswap_shape(cfg):
 def test_st_007_ac_1_set_writes_through_a_symlinked_settings_file_and_keeps_the_link(tmp_path):
     target = tmp_path / "dotfiles" / "kswap-settings.json"
     target.parent.mkdir()
-    target.write_text(json.dumps({"schemaVersion": 1, "settings": {"ui.theme": "dark"}}))
+    target.write_text(json.dumps({"schemaVersion": 1, "settings": {"strategy.default": "best"}}))
     link = tmp_path / "home" / "settings.json"
     link.parent.mkdir()
     link.symlink_to(target)
     settings.set_value(link, "usage.cacheSeconds", "30")
     assert link.is_symlink()
-    assert _stored(target) == {"ui.theme": "dark", "usage.cacheSeconds": 30}
+    assert _stored(target) == {"strategy.default": "best", "usage.cacheSeconds": 30}
 
 
 def test_st_007_ac_1_a_failed_write_is_a_config_error_and_keeps_the_old_file(cfg, monkeypatch):

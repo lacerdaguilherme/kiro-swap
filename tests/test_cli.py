@@ -20,7 +20,8 @@ from helpers_cli import (
     usage_with_remaining,
 )
 from helpers_data import bundle, entry, fake_tool, tool_calls, write_bundle
-from helpers_db import sample_rows
+from helpers_db import make_db, sample_rows
+from helpers_switch import rows_for
 
 from kiro_swap import __version__, cli, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
@@ -73,6 +74,32 @@ def test_st_006_ac_1_a_legacy_flag_that_needs_a_value_without_one_is_a_usage_err
     got = run(capsys, *argv)
 
     assert got.code == 2 and f"{argv[0]} requires a value" in got.err
+
+
+@pytest.mark.parametrize("legacy, canonical", [
+    (["--switch-to=2"], ["switch", "2"]),
+    (["--export=/tmp/x.json"], ["export", "/tmp/x.json"]),
+    (["--remove-account=2"], ["remove", "2"]),
+    (["--login=work", "--alias", "w"], ["login", "work", "--alias", "w"]),
+    (["--json", "--switch-to=-x"], ["switch", "-x", "--json"]),
+    (["--switch-to="], ["switch", ""]),
+])
+def test_st_006_ac_1_a_legacy_flag_with_equals_translates_like_the_spaced_form(legacy, canonical):
+    assert cli.translate(legacy) == canonical
+
+
+@pytest.mark.parametrize("argv", [["--list=1"], ["--bogus=2"]])
+def test_st_006_ac_1_equals_on_a_flag_without_operand_or_unknown_is_left_to_the_parser(argv):
+    assert cli.translate(argv)[0] == argv[0]
+
+
+def test_st_006_ac_1_legacy_equals_form_runs_the_command(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+
+    got = run(capsys, "--switch-to=nobody")
+
+    assert got.code == 1 and "no account matches 'nobody'" in got.err
+    assert run(capsys, "--switch-to=").code == 2
 
 
 def test_st_006_ac_1_a_legacy_optional_value_is_not_taken_from_a_flag():
@@ -540,7 +567,7 @@ def test_st_006_ac_1_export_to_stdout_needs_print_secrets_and_keeps_stdout_pure(
     assert "plain text" in allowed.err and "plain text" not in allowed.out
 
 
-def test_st_006_ac_1_import_force_overwrites_the_slot_and_warns_on_stderr_that_the_old_one_has_no_backup(tmp_path, monkeypatch, capsys):
+def test_st_006_ac_1_import_force_overwrites_the_slot_keeps_a_copy_and_says_so_on_stderr(tmp_path, monkeypatch, capsys):
     w = cli_world(tmp_path, monkeypatch)
     src = tmp_path / "bundle.json"
     assert run(capsys, "export", str(src)).code == 0
@@ -553,10 +580,33 @@ def test_st_006_ac_1_import_force_overwrites_the_slot_and_warns_on_stderr_that_t
     assert "FAKE-REPLACED" not in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
     forced = run(capsys, "import", str(src), "--force")
 
-    assert plain.code == 0 and "skipped [1, 2, 3]" in plain.out and "no backup" not in plain.err
+    assert plain.code == 0 and "skipped [1, 2, 3]" in plain.out and "unclaimed" not in plain.err
     assert forced.code == 0 and "updated [1, 2, 3]" in forced.out
-    assert "no backup" in forced.err and "no backup" not in forced.out
+    assert "kswap unclaimed" in forced.err and "kswap unclaimed" not in forced.out
+    assert len(w.store.list_unclaimed()) == 1  # the login the forced import replaced
     assert "FAKE-REPLACED" in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
+
+
+def test_st_006_ac_1_export_of_the_active_account_carries_the_token_kiro_cli_holds_now(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+    fresher = rows_for("a", expires_at="2031-06-06T00:00:00Z")  # kiro-cli renewed the live token after the slot was saved
+    w.db.unlink()
+    make_db(w.db, fresher)
+
+    got = run(capsys, "export", "-", "--print-secrets")
+
+    exported = {a["number"]: a["rows"]["auth_kv"] for a in json.loads(got.out)["accounts"]}
+    assert exported[1] == dict(fresher.auth_kv)
+    assert exported[2] == dict(w.store.read_slot(w.store.load().accounts[2]).auth_kv)
+
+
+def test_st_006_ac_1_help_does_not_promise_stdin_import_or_export_full(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+
+    text = run(capsys, "help").out
+
+    assert "import reads a file only" in text and "--full" not in text
+    assert run(capsys, "import", "-").code == 1 and run(capsys, "export", "x", "--full").code == 2
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):
@@ -579,6 +629,16 @@ def test_st_006_ac_1_unclaimed_lists_and_purges(tmp_path, monkeypatch, capsys):
 
     assert listed.code == 0 and uid in listed.out and "FAKE" not in listed.out
     assert purged.code == 0 and uid in purged.out and w.store.list_unclaimed() == []
+
+
+def test_st_006_ac_2_unclaimed_purge_with_an_empty_id_is_a_usage_error_and_lists_nothing(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+    uid = w.store.stash_unclaimed(sample_rows("zed"))
+
+    got = run(capsys, "unclaimed", "--purge", "")
+
+    assert got.code == 2 and "non-empty" in got.err and got.out == ""
+    assert [row["id"] for row in w.store.list_unclaimed()] == [uid]
 
 
 def test_st_006_ac_1_purge_yes_removes_kswap_data_and_a_no_cancels(tmp_path, monkeypatch, capsys):
@@ -788,7 +848,7 @@ def test_st_006_ac_2_pre_dispatched_commands_must_be_the_first_argument(tmp_path
     [
         ["list", "--json"], ["list", "--refresh", "--usable-first"], ["status", "--json"], ["--debug", "list"],
         ["switch", "2", "--force", "--json"], ["switch", "--strategy", "best", "--json", "--require-idle"],
-        ["switch", "--require-idle", "2"], ["config", "list", "--json"], ["config", "get", "ui.theme", "--json"],
+        ["switch", "--require-idle", "2"], ["config", "list", "--json"], ["config", "get", "strategy.default", "--json"],
         ["remove", "--yes", "2"],
     ],
 )
@@ -829,6 +889,52 @@ def test_st_006_ac_3_a_kswap_error_is_exit_one_with_a_short_message_on_stderr(tm
 
     assert got.code == 1 and got.out == ""
     assert got.err.strip() == "kswap: error: no account matches 'nobody'"
+
+
+def _raise_os_error(monkeypatch, exc):
+    def boom(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(cli.accounts, "set_alias", boom)
+
+
+def test_st_006_ac_3_an_os_error_names_the_problem_and_the_path(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    _raise_os_error(monkeypatch, PermissionError(13, "Permission denied", "/data/sequence.json"))
+
+    got = run(capsys, "alias", "1", "work")
+
+    assert got.code == 1 and got.out == ""
+    assert got.err.strip() == "kswap: error: Permission denied: '/data/sequence.json'"
+
+
+def test_st_006_ac_3_an_os_error_without_a_path_still_says_what_the_system_said(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    _raise_os_error(monkeypatch, OSError(28, "No space left on device"))
+
+    got = run(capsys, "alias", "1", "work")
+
+    assert got.code == 1 and got.err.strip() == "kswap: error: No space left on device"
+
+
+def test_st_006_ac_3_an_os_error_is_the_same_message_in_the_json_envelope_and_debug_shows_the_traceback(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli.switcher, "switch_to", lambda *a, **k: (_ for _ in ()).throw(
+        PermissionError(13, "Permission denied", "/data/sequence.json")))
+
+    got = run(capsys, "switch", "2", "--json", "--debug")
+
+    assert got.code == 1
+    assert got.json()["error"] == {"type": "PermissionError", "message": "Permission denied: '/data/sequence.json'"}
+    assert "Traceback" in got.err and "PermissionError" in got.err
+
+
+def test_st_006_ac_3_a_bare_os_error_and_other_bugs_keep_the_generic_message(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    _raise_os_error(monkeypatch, OSError("no errno"))
+    assert run(capsys, "alias", "1", "work").err.strip() == "kswap: error: unexpected error (OSError)"
+    _raise_os_error(monkeypatch, ValueError("secret-looking text"))
+    assert run(capsys, "alias", "1", "work").err.strip() == "kswap: error: unexpected error (ValueError)"
 
 
 def test_st_006_ac_3_with_json_a_kswap_error_is_the_envelope_on_stdout(tmp_path, monkeypatch, capsys):

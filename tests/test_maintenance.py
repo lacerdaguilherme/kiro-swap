@@ -169,6 +169,23 @@ def test_st_007_ac_3_purge_refuses_when_the_kiro_database_lives_inside_a_folder_
     assert db.read_text() == "THE LIVE LOGIN" and (full.root / "sequence.json").exists()
 
 
+def test_st_007_ac_3_a_target_that_cannot_be_removed_is_reported_and_the_others_still_go(full, monkeypatch):
+    real = maintenance._remove
+
+    def flaky(target):
+        if target.name == "unclaimed":
+            raise PermissionError(13, "Permission denied", str(target / "inner"))
+        real(target)
+
+    monkeypatch.setattr(maintenance, "_remove", flaky)
+    with pytest.raises(ValidationError) as caught:
+        maintenance.purge_all(full, yes=True, confirm=None)
+    message = str(caught.value)
+    assert "removed: " in message and "sequence.json" in message and "backups" in message
+    assert "could not remove: unclaimed (Permission denied)" in message
+    assert sorted(p.name for p in full.root.iterdir()) == [".lock", "notes.txt", "unclaimed"]
+
+
 def test_st_007_ac_3_purge_waits_for_the_lock_and_gives_up_without_deleting(full, monkeypatch):
     monkeypatch.setattr(maintenance, "FileLock", lambda path: FileLock(path, timeout=0.2))
     with FileLock(full.root / ".lock"):
