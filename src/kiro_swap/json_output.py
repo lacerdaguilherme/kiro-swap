@@ -47,6 +47,8 @@ def _account_json(view: AccountView) -> dict[str, Any]:
         out["usableAt"] = view.usable_at
     if view.slot_problem is not None:
         out["slotProblem"] = view.slot_problem
+    if view.unverified:
+        out["activeUnverified"] = True
     return out
 
 

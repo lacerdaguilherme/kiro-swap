@@ -21,7 +21,7 @@ from . import __version__, accounts, json_output, kirocli, listing, maintenance,
 from . import settings, switcher, transfer
 from .exceptions import KswapError, ValidationError
 from .locking import FileLock
-from .store import Store
+from .store import UNCLAIMED_CAP, Store
 from .usage import UsageCache
 
 PROG = "kswap"
@@ -503,8 +503,12 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
-        _warn("--force overwrites the slot of an account that already exists; the login it replaces is kept under `kswap unclaimed`")
+        _warn("--force overwrites the slot of an account that already exists")
     summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force)
+    if summary.kept:
+        _warn(f"the login each replaced slot held is kept under `kswap unclaimed` ({', '.join(summary.kept)})")
+    for gone in summary.pruned:
+        _warn(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}")
     _out(f"Imported: added {list(summary.added)}, updated {list(summary.updated)}, skipped {list(summary.skipped)}")
     return EXIT_OK
 

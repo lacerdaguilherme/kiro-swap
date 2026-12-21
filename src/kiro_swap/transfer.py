@@ -23,7 +23,7 @@ from .fsutil import atomic_write_text
 from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
-from .store import Roster, Store
+from .store import Roster, Store, UnclaimedStash
 from .usage import parse_timestamp
 
 FORMAT_VERSION = 1
@@ -48,6 +48,8 @@ class ImportSummary:
     added: tuple[int, ...]
     updated: tuple[int, ...]  # --force overwrote the slot of these existing accounts
     skipped: tuple[int, ...]  # numbers of the existing accounts that matched
+    kept: tuple[str, ...] = ()  # unclaimed ids of the replaced logins that are still on disk
+    pruned: tuple[str, ...] = ()  # unclaimed ids deleted to keep UNCLAIMED_CAP (replaced logins of this import included)
 
 
 def _now() -> str:
@@ -78,14 +80,15 @@ def _entry(acct: Account, rows: AccountRows) -> dict[str, Any]:
 
 
 def _live_if_fresher(slot: AccountRows, acct: Account, kiro_db: Path) -> AccountRows:
-    """The login kiro-cli holds now when it is this account's (same registration and token type) and
-    expires no earlier than the slot (kiro-cli renews the token without telling the slot); else the slot.
-    Read-only; a missing or unreadable database is not an error here, the slot is simply used."""
+    """The login kiro-cli holds now when it is this account's (the same registration, so both fingerprints
+    exist and are equal, and the same token type) and expires no earlier than the slot (kiro-cli renews
+    the token without telling the slot); else the slot. A login without a registration (social,
+    external-idp) cannot be told from another one, so its slot is always used. Read-only; a missing or unreadable database is not an error here, the slot is simply used."""
     try:
         live = read_account_rows(kiro_db)
         validate_rows(live)
         live_expiry, slot_expiry = parse_timestamp(live.expires_at), parse_timestamp(slot.expires_at)
-        same = live.fingerprint == acct.fingerprint and live.token_types() == (acct.token_type,)
+        same = acct.fingerprint is not None and live.fingerprint == acct.fingerprint and live.token_types() == (acct.token_type,)
     except (DbError, ValidationError):
         return slot
     if same and live_expiry is not None and (slot_expiry is None or live_expiry >= slot_expiry):
@@ -311,25 +314,26 @@ def import_accounts(store: Store, src: Path, *, force: bool = False) -> ImportSu
     unreferenced slot files (harmless), but for `force` it can leave a replaced slot whose fingerprint
     no longer matches the roster: that account fails to read (StoreError) until the same
     `kswap import --force FILE` is run again, or `kswap add` / `kswap login` saves it. Nothing is lost:
-    the replaced login is in unclaimed/ (at most UNCLAIMED_CAP are kept, oldest dropped first)."""
+    the replaced login is in unclaimed/ (at most UNCLAIMED_CAP are kept, oldest dropped first: the
+    ids of the dropped ones come back in `pruned`, those still on disk in `kept`)."""
     items = _read_file(Path(src))
     with FileLock(paths.lock_file()):
         before = store.load()
         roster, slots, summary = _apply(store, before, items, force)
-        for number in summary.updated:
-            _keep_a_copy(store, before.accounts[number], slots[before.accounts[number].id])
+        stashes = [_keep_a_copy(store, before.accounts[n], slots[before.accounts[n].id]) for n in summary.updated]
         for slot_id, rows in slots.items():
             store.write_slot(slot_id, rows)
         if slots:
             store.save(roster)
-    return summary
+    pruned = tuple(gone for stash in stashes if stash for gone in stash.pruned)
+    kept = tuple(stash.id for stash in stashes if stash and stash.id not in pruned)
+    return replace(summary, kept=kept, pruned=pruned)
 
 
-def _keep_a_copy(store: Store, acct: Account, incoming: AccountRows) -> None:
+def _keep_a_copy(store: Store, acct: Account, incoming: AccountRows) -> UnclaimedStash | None:
     """Stash the login `incoming` will replace, unless it is the same login or the slot is unreadable."""
     try:
         old = store.read_slot(acct)
     except StoreError:
-        return  # nothing readable to keep: that slot is exactly what a forced import repairs
-    if old != incoming:
-        store.stash_unclaimed(old)
+        return None  # nothing readable to keep: that slot is exactly what a forced import repairs
+    return store.stash_unclaimed_report(old) if old != incoming else None

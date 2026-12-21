@@ -54,6 +54,8 @@ def _notes(view: AccountView, now: datetime) -> str:
         notes.append("disabled")
     if view.slot_problem:
         notes.append(view.slot_problem)
+    if view.unverified:
+        notes.append("unverified")
     if usage.exhausted:
         notes.append("exhausted")
     if usage.status == USAGE_STALE:
@@ -117,6 +119,8 @@ def _status_account(result: StatusResult, now: datetime) -> list[str]:
     lines = [f"Active: {acct.number} {_label(view)}" + (" (disabled)" if acct.disabled else "")]
     if view.slot_problem:
         lines.append(_slot_warning(view))
+    if view.unverified:
+        lines.append("Warning: unverified: this login has no fingerprint, so it is assumed to be the roster's active account")
     if result.plan:
         lines.append(f"Plan: {result.plan}")
     if usage.used is not None:
