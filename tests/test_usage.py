@@ -233,3 +233,55 @@ def test_st_005_ac_3_unknown_semantics_readings_round_trip_unchanged(tmp_path):
     cache.put("fp", reading)
     again = cache.get("fp")
     assert again.semantics == SEMANTICS_UNKNOWN and again.remaining is None
+
+
+# ---- review fixes (TK-008 addendum) ----
+
+
+def _cache_file(tmp_path, entry):
+    path = tmp_path / "c" / "usage.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"fp": entry}))
+    return UsageCache(path)
+
+
+def test_st_005_ac_4_a_cache_entry_with_a_non_string_timestamp_reads_as_absent(tmp_path):
+    cache = _cache_file(tmp_path, {"status": "unknown", "used": 1, "limit": 2, "fetched_at": 12345})
+    assert cache.get("fp") is None
+
+
+def test_st_005_ac_4_is_fresh_and_age_never_raise_on_a_non_string_timestamp():
+    odd = Usage(fetched_at=12345)  # type: ignore[arg-type]
+    assert is_fresh(odd, 300, NOW) is False
+    assert age_seconds(odd, NOW) is None
+
+
+def test_st_005_ac_4_a_cache_entry_with_wrongly_typed_fields_reads_as_absent(tmp_path):
+    good = {"status": "unknown", "used": 1, "limit": 2, "percent": 50.0, "plan": "P",
+            "resets_on": "2027-01-01", "overages": "Disabled", "fetched_at": NOW_ISO, "semantics": "unknown"}
+    assert _cache_file(tmp_path, good).get("fp") is not None
+    for field, bad in (("status", 7), ("plan", ["x"]), ("resets_on", 5), ("overages", {}), ("semantics", "weird"),
+                       ("used", True), ("limit", "2"), ("percent", [])):
+        sub = tmp_path / field
+        sub.mkdir()
+        assert _cache_file(sub, {**good, field: bad}).get("fp") is None, field
+
+
+def test_st_005_ac_4_cache_put_survives_a_corrupt_previous_entry(tmp_path):
+    cache = _cache_file(tmp_path, {"status": "unknown", "used": 1, "limit": 2, "fetched_at": 12345})
+    cache.put("fp", parse_usage_text("Credits (1 of 2 covered in plan), 50%", now=NOW_ISO))
+    assert cache.get("fp") is not None
+
+
+def test_st_005_ac_4_cache_created_parents_are_private(tmp_path):
+    UsageCache(tmp_path / "a" / "b" / "usage.json").put("fp", _reading())
+    assert stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "a" / "b").stat().st_mode) == 0o700
+
+
+def test_st_005_ac_4_a_loose_existing_cache_dir_is_tightened(tmp_path):
+    folder = tmp_path / "cache"
+    folder.mkdir()
+    folder.chmod(0o755)
+    UsageCache(folder / "usage.json").put("fp", _reading())
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700

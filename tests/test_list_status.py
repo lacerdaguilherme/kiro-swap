@@ -194,10 +194,11 @@ def test_st_005_ac_1_list_json_has_schema_version_and_the_account_fields(tmp_pat
     first, second = data["accounts"]
     assert {"number", "email", "alias", "active", "disabled", "priority", "plan", "usageStatus", "usage"} <= set(first)
     assert (first["number"], first["alias"], first["active"], first["disabled"]) == (1, "work", True, False)
+    # used/limit/percent are not published until OQ-01 proves what "used" means (a name cannot be fixed later)
     assert first["plan"] == "KIRO POWER" and first["usage"] == {
-        "used": 2310.0, "limit": 10000.0, "percent": 23.1, "resetsOn": "2027-01-01",
-        "fetchedAt": first["usage"]["fetchedAt"]}
-    assert (second["usageStatus"], second["disabled"], second["usage"]["used"]) == ("stale", True, 500.0)
+        "resetsOn": "2027-01-01", "fetchedAt": first["usage"]["fetchedAt"]}
+    assert (second["usageStatus"], second["disabled"]) == ("stale", True)
+    assert second["usage"]["resetsOn"] == "2027-01-01"
 
 
 def test_st_005_ac_1_json_omits_remaining_and_exhausted_while_semantics_is_unknown(tmp_path):
@@ -315,7 +316,8 @@ def test_st_005_ac_1_status_json_for_the_managed_account(tmp_path):
     assert data["schemaVersion"] == 1 and data["totalManagedAccounts"] == 2 and data["loggedIn"] is True
     active = data["active"]
     assert (active["number"], active["email"], active["alias"], active["managed"]) == (1, "user1@example.com", "work", True)
-    assert active["priority"] == 3 and active["plan"] == "KIRO POWER" and active["usage"]["used"] == 2310.0
+    assert active["priority"] == 3 and active["plan"] == "KIRO POWER"
+    assert active["usage"]["resetsOn"] == "2027-01-01" and "used" not in active["usage"]
     assert data["kiroCli"] == {"version": "3.13.0", "running": False, "pids": []}
     assert data["databaseIsSymlink"] is False
 
@@ -378,3 +380,130 @@ def test_st_005_ac_1_status_for_an_active_account_without_a_reading_says_so(tmp_
     s = build(tmp_path, count=1, live=1, chat={"rc": 1})
     text = printer.format_status(run_status(s, tmp_path), now=NOW)
     assert "Credits: unavailable" in text
+
+
+# --- review fixes (TK-009) ---------------------------------------------------------------------
+
+
+def test_st_005_ac_3_json_never_publishes_used_limit_or_percent_even_when_semantics_is_known():
+    result = listing.ListResult(active_number=1, unmanaged=False, accounts=(view(1, known(30.0), active=True),))
+    usage = json_output.list_to_json(result)["accounts"][0]["usage"]
+    assert not {"used", "limit", "percent"} & set(usage)
+    assert usage["remaining"] == 70.0 and usage["exhausted"] is False  # proven semantics keep these
+
+
+def test_st_005_ac_3_json_of_an_unproven_reading_has_no_used_and_no_remaining(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    entry = json_output.list_to_json(run_list(s))["accounts"][0]
+    assert not {"used", "limit", "percent", "remaining", "exhausted"} & set(entry["usage"])
+    status = json_output.status_to_json(run_status(s, tmp_path))["active"]["usage"]
+    assert not {"used", "limit", "percent", "remaining", "exhausted"} & set(status)
+
+
+def test_st_005_ac_3_text_shows_the_credit_figures_without_saying_used_or_remaining(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    table = printer.format_list(run_list(s), now=NOW)
+    status = printer.format_status(run_status(s, tmp_path), now=NOW)
+    assert "2310 / 10000" in table and "23%" in table
+    assert "Credits: 2310 / 10000 (23%)" in status
+    for word in ("used", "remaining", "left"):
+        assert word not in table.lower().split() and word not in status.lower().split()
+
+
+def test_st_005_ac_2_a_reading_taken_while_another_kswap_switches_is_not_cached_under_the_old_owner(tmp_path, monkeypatch):
+    from helpers_db import make_db
+    from helpers_list import rows_of
+    from kiro_swap import kirocli
+
+    s = build(tmp_path, count=2, live=1)
+    real = kirocli.usage_text
+
+    def switching(cli, env, timeout=20.0):
+        s.db.unlink()
+        make_db(s.db, rows_of(2))  # a concurrent `kswap switch 2` lands while /usage runs
+        return real(cli, env, timeout)
+
+    monkeypatch.setattr(kirocli, "usage_text", switching)
+    result = run_list(s, refresh=True)
+    assert s.cache.get(s.roster.accounts[1].fingerprint) is None
+    assert s.cache.get(s.roster.accounts[2].fingerprint) is None
+    assert result.accounts[0].usage.status == USAGE_UNAVAILABLE
+
+
+def test_st_005_ac_2_a_login_that_does_not_change_during_the_read_is_still_cached(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    run_list(s, refresh=True)
+    assert s.cache.get(s.roster.accounts[1].fingerprint).used == 2310.0
+
+
+def test_st_005_ac_1_status_json_and_text_say_why_it_is_not_logged_in(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    s.db.write_bytes(b"not a sqlite file" * 100)
+    result = run_status(s, tmp_path)
+    data = json_output.status_to_json(result)
+    assert data["loggedIn"] is False and data["active"] is None
+    assert isinstance(data["databaseError"], str) and 0 < len(data["databaseError"]) <= 300
+    assert "\n" not in data["databaseError"]
+    assert "Database:" in printer.format_status(result)
+
+
+def test_st_005_ac_1_list_json_and_text_carry_the_database_error(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    s.db.write_bytes(b"not a sqlite file" * 100)
+    result = run_list(s)
+    assert result.db_error
+    assert json_output.list_to_json(result)["databaseError"] == result.db_error
+    assert "Warning: kiro-cli database" in printer.format_list(result, now=NOW)
+
+
+def test_st_005_ac_1_no_database_error_means_no_database_error_field(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    assert "databaseError" not in json_output.list_to_json(run_list(s))
+    assert "databaseError" not in json_output.status_to_json(run_status(s, tmp_path))
+    assert "Warning" not in printer.format_list(run_list(s), now=NOW)
+
+
+def test_st_005_ac_4_an_unwritable_tmpdir_makes_usage_unavailable_not_a_traceback(tmp_path, monkeypatch):
+    import tempfile
+
+    s = build(tmp_path, count=1, live=1)
+
+    def boom(**_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", boom)
+    assert run_list(s, refresh=True).accounts[0].usage.status == USAGE_UNAVAILABLE
+
+
+def _break_slot(s, number):
+    from helpers_list import rows_of
+
+    s.store.write_slot(s.roster.accounts[number].id, rows_of(90 + number))  # another login in that slot file
+
+
+def test_st_005_ac_1_a_slot_that_does_not_match_the_roster_is_flagged_in_json_and_text(tmp_path):
+    s = build(tmp_path, count=2, live=1)
+    _break_slot(s, 2)
+    result = run_list(s)
+    ok, bad = json_output.list_to_json(result)["accounts"]
+    assert "slotProblem" not in ok and bad["slotProblem"] == "slot-mismatch"
+    text = printer.format_list(result, now=NOW)
+    assert "slot-mismatch" in text.splitlines()[2]
+    assert "kswap login 2" in text and "kswap add" in text
+    assert "acct9" not in text and "FAKE" not in text
+
+
+def test_st_005_ac_1_status_flags_a_slot_mismatch_of_the_active_account(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    _break_slot(s, 1)
+    result = run_status(s, tmp_path)
+    assert json_output.status_to_json(result)["active"]["slotProblem"] == "slot-mismatch"
+    text = printer.format_status(result, now=NOW)
+    assert "slot-mismatch" in text and "kswap login 1" in text
+
+
+def test_st_005_ac_1_a_missing_slot_file_is_flagged_and_does_not_break_list(tmp_path):
+    s = build(tmp_path, count=2, live=1)
+    s.store.delete_slot(s.roster.accounts[2].id)
+    result = run_list(s)
+    assert [v.slot_problem for v in result.accounts] == [None, "slot-mismatch"]

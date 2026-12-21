@@ -235,13 +235,20 @@ def test_st_003_ac_6_running_pids_matches_chat_cli_under_kiro_cli_run(tmp_path):
     assert running_pids(cli, proc) == [200]
 
 
-def test_st_003_ac_6_running_pids_excludes_self_and_parent_and_vanished(tmp_path):
+def test_st_003_ac_6_running_pids_excludes_only_self_and_vanished(tmp_path):
     cli = make_fake_kiro(tmp_path / "bin")
     proc = tmp_path / "proc"
-    for pid in (os.getpid(), os.getppid(), 300, 301):
+    for pid in (os.getpid(), 300, 301):
         _proc(proc, pid, str(cli.resolve()))
     _proc(proc, 302, None)  # exe unreadable, as for a process that exited or is not ours
     assert running_pids(cli, proc) == [300, 301]
+
+
+def test_st_003_ac_6_running_pids_reports_a_kiro_cli_that_is_our_parent(tmp_path):
+    cli = make_fake_kiro(tmp_path / "bin")
+    proc = tmp_path / "proc"
+    _proc(proc, os.getppid(), str(cli.resolve()))  # `bash -c 'kswap switch'` exec-optimized under kiro-cli
+    assert running_pids(cli, proc) == [os.getppid()]
 
 
 def test_st_003_ac_6_running_pids_missing_proc_root_is_empty(tmp_path):
@@ -364,3 +371,52 @@ def test_st_003_ac_7_locate_skips_a_symlink_into_kswap_bin_even_for_a_non_shim_b
     (link_dir / "kiro-cli").symlink_to(inside)
     real = make_fake_kiro(tmp_path / "real")
     assert locate_kiro_cli(base_env(f"{link_dir}{os.pathsep}{real.parent}")) == real
+
+
+# ---- review fixes (TK-004 addendum) ----
+
+
+def test_st_003_ac_7_locate_never_trusts_a_relative_path_entry(tmp_path, monkeypatch):
+    make_fake_kiro(tmp_path / "rel")
+    real = make_fake_kiro(tmp_path / "real")
+    monkeypatch.chdir(tmp_path)
+    found = locate_kiro_cli(base_env(f"rel{os.pathsep}{real.parent}"))
+    assert found == real and found.is_absolute()
+    with pytest.raises(KiroCliError):
+        locate_kiro_cli(base_env("rel"))
+
+
+def test_st_003_ac_7_locate_resolves_a_relative_override_to_an_absolute_path(tmp_path, monkeypatch):
+    make_fake_kiro(tmp_path / "rel", chat={"stdout": "ok"})
+    monkeypatch.chdir(tmp_path)
+    cli = locate_kiro_cli({**base_env(), "KSWAP_KIRO_CLI": "rel/kiro-cli"})
+    assert cli.is_absolute()
+    assert usage_text(cli, base_env()) == "ok"  # the child runs in another cwd
+
+
+def test_st_003_ac_7_clean_env_drops_a_relative_or_empty_xdg_data_home(monkeypatch):
+    assert "XDG_DATA_HOME" not in clean_env({"XDG_DATA_HOME": "relative/dir"})
+    assert "XDG_DATA_HOME" not in clean_env({"XDG_DATA_HOME": ""})
+    assert clean_env({"XDG_DATA_HOME": "/abs/dir"})["XDG_DATA_HOME"] == "/abs/dir"
+
+
+def test_st_003_ac_7_a_dir_named_kswap_binaries_is_not_the_shim_dir(tmp_path):
+    real = make_fake_kiro(tmp_path / "x" / ".kswap" / "binaries")
+    assert locate_kiro_cli(base_env(str(real.parent))) == real
+
+
+def test_st_003_ac_7_clean_env_drops_kiro_test_db_path():
+    # [A MEDIR] whether KIRO_TEST_DB_PATH moves the database: dropped so the child cannot read another login
+    assert "KIRO_TEST_DB_PATH" not in clean_env({"KIRO_TEST_DB_PATH": "/x"})
+
+
+def test_st_005_ac_4_usage_text_turns_a_mkdtemp_failure_into_a_kiro_cli_error(tmp_path, monkeypatch):
+    cli = make_fake_kiro(tmp_path / "bin", chat={"stdout": "x"})
+
+    def boom(**_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", boom)
+    with pytest.raises(KiroCliError):
+        usage_text(cli, base_env())
+    assert calls(tmp_path / "bin") == []

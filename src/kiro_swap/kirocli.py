@@ -22,12 +22,17 @@ from .exceptions import KiroCliError
 
 CLI_NAME = "kiro-cli"
 ENV_OVERRIDE = "KSWAP_KIRO_CLI"
-SHIM_DIR_MARK = "/.kswap/bin"
+SHIM_DIR_PARTS = (".kswap", "bin")
 SHIM_CONTENT_MARKS = (b"shimRunner", b".kswap")
 SHIM_PEEK_BYTES = 4096
 
-# variables that would point kiro-cli at another login or database (DD-13)
-DROPPED_ENV = ("KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID")
+# variables that would point kiro-cli at another login or database (DD-13). KIRO_DATA_DIR was
+# measured to have no effect on the database (kiro-auth.md 2.6) and stays dropped as harmless.
+# [A MEDIR] KIRO_TEST_DB_PATH: the name is in the binary (kiro-auth.md); that it moves the database
+# is not measured, so it is dropped to be safe. KIRO_RUNTIME_DIR is likewise unmeasured and kept.
+DROPPED_ENV = (
+    "KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID", "KIRO_TEST_DB_PATH",
+)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+[\w.+-]*)")
@@ -42,7 +47,9 @@ def _is_executable_file(path: Path) -> bool:
 
 
 def _in_shim_dir(path: Path) -> bool:
-    return SHIM_DIR_MARK in str(path) + "/"
+    """`.../.kswap/bin/...` as consecutive path components (`.kswap/binaries` does not match)."""
+    parts = path.parts
+    return any(parts[i:i + 2] == SHIM_DIR_PARTS for i in range(len(parts) - 1))
 
 
 def _is_shim(path: Path) -> bool:
@@ -58,16 +65,20 @@ def _is_shim(path: Path) -> bool:
 
 
 def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
-    """KSWAP_KIRO_CLI if set, else the first real kiro-cli on PATH (never the kiro-swap shim)."""
+    """KSWAP_KIRO_CLI if set, else the first real kiro-cli on PATH (never the kiro-swap shim).
+
+    Always an absolute path: a relative override is made absolute here, and relative PATH entries
+    (like empty ones) are ignored, since they would trust the current directory (NFR-F5).
+    """
     env = os.environ if env is None else env
     override = env.get(ENV_OVERRIDE)
     if override:
-        path = Path(override)
+        path = Path(os.path.abspath(override))
         if not _is_executable_file(path):
             raise KiroCliError(f"{ENV_OVERRIDE} is not an executable file: {override}")
         return path
     for entry in env.get("PATH", "").split(os.pathsep):
-        if not entry:
+        if not entry or not os.path.isabs(entry):
             continue
         candidate = Path(entry) / CLI_NAME
         if _is_executable_file(candidate) and not _is_shim(candidate):
@@ -76,8 +87,14 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
 
 
 def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> dict[str, str]:
-    """A copy of `base` for kiro-cli children: no API key, home or daemon overrides, no colors."""
+    """A copy of `base` for kiro-cli children: no API key, home or daemon overrides, no colors.
+
+    A relative or empty XDG_DATA_HOME is dropped: paths.py ignores it too (the XDG rule), so the
+    child and kswap then look at the same database.
+    """
     env = {k: v for k, v in base.items() if k not in DROPPED_ENV}
+    if not os.path.isabs(env.get("XDG_DATA_HOME", "/")):
+        del env["XDG_DATA_HOME"]
     if xdg_data_home is not None:
         env["XDG_DATA_HOME"] = str(xdg_data_home)
     env["NO_COLOR"] = "1"
@@ -165,21 +182,24 @@ def _is_runtime_chat(exe: Path) -> bool:
 
 
 def running_pids(cli: Path, proc_root: Path = Path("/proc")) -> list[int]:
-    """PIDs of running kiro-cli processes, minus this process and its parent.
+    """PIDs of running kiro-cli processes, minus this process only.
+
+    The parent is NOT skipped: a kiro-cli that is our parent (`bash -c 'kswap switch'` run by it)
+    is a running kiro-cli that the switch must warn about (ST-003/AC-6).
 
     [A MEDIR] heuristic: a process counts when its exe is the same file as `cli`, or is a
     `chat-cli*` runtime binary under a `kiro-cli/run/` directory. Which processes the
     kiro-cli v3 really spawns was not measured.
     """
     real = str(cli.resolve())
-    skip = {os.getpid(), os.getppid()}
+    me = os.getpid()
     try:
         entries = list(proc_root.iterdir())
     except OSError:
         return []
     pids = []
     for entry in entries:
-        if not entry.name.isdigit() or int(entry.name) in skip:
+        if not entry.name.isdigit() or int(entry.name) == me:
             continue
         exe = _exe_of(entry)
         if exe is not None and (exe == real or _is_runtime_chat(Path(exe))):
@@ -194,7 +214,10 @@ def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
     default, so it runs in a fresh private (0700) directory that kswap creates and removes:
     never in the shared temp dir, where another local user could plant a `.kiro/`.
     """
-    workdir = tempfile.mkdtemp(prefix="kswap-usage-")
+    try:
+        workdir = tempfile.mkdtemp(prefix="kswap-usage-")
+    except OSError as exc:  # disk full, bad TMPDIR: the caller's "reading failed" path, not a traceback
+        raise KiroCliError(f"cannot create a private directory for kiro-cli /usage: {exc.strerror or exc}") from None
     try:
         proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout, cwd=workdir)
     finally:

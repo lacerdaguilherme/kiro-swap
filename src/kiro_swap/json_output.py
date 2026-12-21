@@ -1,7 +1,9 @@
 """The `--json` documents of list and status (schemaVersion 1) and the error envelope.
 
-Fields only grow: never rename or remove one. `remaining` and `exhausted` appear only when
-usage.py can state them (OQ-01 settled); no value of a slot or token is ever emitted.
+Fields only grow: never rename or remove one. `used`, `limit` and `percent` are NOT published:
+what "used" means is OQ-01 and unproven, and a published name can never be corrected. `remaining`
+and `exhausted` appear only when usage.py can state them (OQ-01 settled); no value of a slot or
+token is ever emitted.
 """
 
 from __future__ import annotations
@@ -17,9 +19,6 @@ SCHEMA_VERSION = 1
 
 def _usage_json(usage: Usage) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "used": usage.used,
-        "limit": usage.limit,
-        "percent": usage.percent,
         "resetsOn": usage.resets_on,
         "fetchedAt": usage.fetched_at,
     }
@@ -46,15 +45,20 @@ def _account_json(view: AccountView) -> dict[str, Any]:
         out["threshold"] = acct.threshold
     if view.usable_at is not None:
         out["usableAt"] = view.usable_at
+    if view.slot_problem is not None:
+        out["slotProblem"] = view.slot_problem
     return out
 
 
 def list_to_json(result: ListResult) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "activeAccountNumber": result.active_number,
         "accounts": [_account_json(v) for v in result.accounts],
     }
+    if result.db_error:
+        out["databaseError"] = result.db_error
+    return out
 
 
 def _active_json(result: StatusResult) -> dict[str, Any] | None:
@@ -66,7 +70,7 @@ def _active_json(result: StatusResult) -> dict[str, Any] | None:
 
 
 def status_to_json(result: StatusResult) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "schemaVersion": SCHEMA_VERSION,
         "loggedIn": result.logged_in,
         "active": _active_json(result),
@@ -78,6 +82,9 @@ def status_to_json(result: StatusResult) -> dict[str, Any]:
         },
         "databaseIsSymlink": result.db_is_symlink,
     }
+    if result.db_error:
+        out["databaseError"] = result.db_error
+    return out
 
 
 def error_envelope(error: BaseException | type | str, message: str) -> dict[str, Any]:
