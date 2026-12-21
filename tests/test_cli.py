@@ -89,6 +89,23 @@ def test_st_006_ac_1_legacy_list_and_ls_print_what_list_prints(tmp_path, monkeyp
         assert (got.code, got.out) == (0, expected.out)
 
 
+@pytest.mark.parametrize("flags, expected", [([], (False, False)), (["--refresh"], (True, False)), (["--usable-first"], (False, True))])
+def test_st_006_ac_1_list_passes_refresh_and_usable_first_to_the_listing(tmp_path, monkeypatch, capsys, flags, expected):
+    cli_world(tmp_path, monkeypatch)
+    real = listing.list_accounts
+    seen = {}
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "list_accounts", spy)
+
+    got = run(capsys, "list", *flags)
+
+    assert got.code == 0 and (seen["refresh"], seen["usable_first"]) == expected
+
+
 def test_st_006_ac_1_list_json_lists_every_account(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
@@ -176,6 +193,16 @@ def test_st_006_ac_1_switch_uses_the_strategy_default_setting_when_no_flag_is_gi
     assert got.json()["strategy"] == "best" and got.json()["to"]["number"] == 3
 
 
+def test_st_006_ac_1_switch_to_a_named_account_ignores_the_strategy_default_setting(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    assert run(capsys, "config", "set", "strategy.default", "best").code == 0
+    monkeypatch.setattr(listing, "collect_usage", lambda *a, **k: pytest.fail("a named account needs no credits"))
+
+    got = run(capsys, "switch", "2", "--json")
+
+    assert got.code == 0 and got.json()["strategy"] == "direct" and got.json()["to"]["number"] == 2
+
+
 def test_st_006_ac_1_switch_force_and_require_idle_reach_the_switcher(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
     seen = {}
@@ -259,6 +286,15 @@ def test_st_006_ac_1_login_defaults_pass_none_and_false(tmp_path, monkeypatch, c
     assert call["use_device_flow"] is False
 
 
+def test_st_006_ac_1_login_of_an_existing_account_says_updated(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    fake_login_module(monkeypatch, created=False)
+
+    got = run(capsys, "login", "2")
+
+    assert got.code == 0 and got.out == "Updated account 4 (new@example.com)\n"
+
+
 def test_st_006_ac_1_login_failure_is_a_kswap_error_with_exit_one(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
     fake_login_module(monkeypatch)
@@ -321,6 +357,16 @@ def test_st_006_ac_1_remove_asks_again_for_the_live_login_even_after_yes_in_the_
 
     assert got.code == 0 and "Cancelled" in got.out and "login kiro-cli is using" in got.err
     assert 1 in w.store.load().accounts
+
+
+@pytest.mark.parametrize("answer", ["\n", "", "no\n", "maybe\n"])
+def test_st_006_ac_1_only_yes_or_y_answers_a_question_with_yes(tmp_path, monkeypatch, capsys, answer):
+    w = cli_world(tmp_path, monkeypatch)
+    tty_stdin(monkeypatch, answer)
+
+    got = run(capsys, "remove", "2")
+
+    assert got.code == 0 and "Cancelled" in got.out and 2 in w.store.load().accounts
 
 
 def test_st_006_ac_1_remove_in_a_terminal_removes_after_a_yes(tmp_path, monkeypatch, capsys):
@@ -494,16 +540,23 @@ def test_st_006_ac_1_export_to_stdout_needs_print_secrets_and_keeps_stdout_pure(
     assert "plain text" in allowed.err and "plain text" not in allowed.out
 
 
-def test_st_006_ac_1_import_force_warns_on_stderr_that_the_old_slot_has_no_backup(tmp_path, monkeypatch, capsys):
+def test_st_006_ac_1_import_force_overwrites_the_slot_and_warns_on_stderr_that_the_old_one_has_no_backup(tmp_path, monkeypatch, capsys):
     w = cli_world(tmp_path, monkeypatch)
-    src = write_bundle(tmp_path / "in.json", bundle(entry(1, client="other-client", email="a@example.com")))
+    src = tmp_path / "bundle.json"
+    assert run(capsys, "export", str(src)).code == 0
+    data = json.loads(src.read_text())
+    token_key = "kirocli:odic:token"
+    data["accounts"][0]["rows"]["auth_kv"][token_key] = json.dumps({"access_token": "FAKE-REPLACED"})
+    src.write_text(json.dumps(data))
 
     plain = run(capsys, "import", str(src))
+    assert "FAKE-REPLACED" not in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
     forced = run(capsys, "import", str(src), "--force")
 
-    assert plain.code == 0 and "no backup" not in plain.err
-    assert forced.code == 0 and "no backup" in forced.err and "no backup" not in forced.out
-    assert w.store.load().accounts[1].email == "a@example.com"
+    assert plain.code == 0 and "skipped [1, 2, 3]" in plain.out and "no backup" not in plain.err
+    assert forced.code == 0 and "updated [1, 2, 3]" in forced.out
+    assert "no backup" in forced.err and "no backup" not in forced.out
+    assert "FAKE-REPLACED" in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):

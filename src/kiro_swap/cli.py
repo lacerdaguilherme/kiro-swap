@@ -601,4 +601,4 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Interrupted", file=sys.stderr)
         return EXIT_INTERRUPTED
     except Exception as exc:  # KswapError or a bug: both end the command with exit 1
-        return _fail(exc, args, bool(args and args.debug) or "--debug" in raw)
+        return _fail(exc, args, bool(args and args.debug))
