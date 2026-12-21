@@ -15,16 +15,17 @@ When OQ-01 is settled with real accounts, this is the one place that changes.
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import asdict, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .fsutil import atomic_write_json, ensure_dir
 from .kirocli import strip_ansi
 from .models import (
     SEMANTICS_UNKNOWN,
+    SEMANTICS_USED,
     USAGE_STALE,
     USAGE_UNAVAILABLE,
     USAGE_UNKNOWN,
@@ -38,9 +39,9 @@ _CREDITS_RE = re.compile(rf"Credits\s*\(\s*{_NUM}\s+of\s+{_NUM}\s+covered in pla
 _OVERAGES_RE = re.compile(r"Overages:\s*(\w+)")
 _HEADER_RE = re.compile(r"^\s*Estimated Usage\b.*$", re.MULTILINE)
 
-_PRIVATE_DIR = 0o700
-_PRIVATE_FILE = 0o600
 _FIELD_NAMES = {f.name for f in fields(Usage)}
+_NUMBER_FIELDS = ("used", "limit", "percent")
+_TEXT_FIELDS = ("status", "plan", "resets_on", "overages", "fetched_at")
 
 
 def _now_iso() -> str:
@@ -79,7 +80,7 @@ def parse_timestamp(value: str | None) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
+    except (TypeError, ValueError):  # not text: an edited or corrupt cache entry
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
@@ -105,11 +106,19 @@ def with_freshness(usage: Usage, ttl_seconds: float, now: datetime) -> Usage:
 
 
 def _from_dict(raw: Any) -> Usage | None:
+    """A cache entry as Usage, or None when any field has the wrong type (the cache is disposable)."""
     if not isinstance(raw, dict):
         return None
     usage = Usage(**{k: v for k, v in raw.items() if k in _FIELD_NAMES})
-    numbers = (usage.used, usage.limit, usage.percent)
-    if any(n is not None and not isinstance(n, (int, float)) for n in numbers):
+    for name in _NUMBER_FIELDS:
+        value = getattr(usage, name)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            return None
+    for name in _TEXT_FIELDS:
+        value = getattr(usage, name)
+        if value is not None and not isinstance(value, str):
+            return None
+    if not isinstance(usage.status, str) or usage.semantics not in (SEMANTICS_UNKNOWN, SEMANTICS_USED):
         return None
     return usage
 
@@ -143,19 +152,10 @@ class UsageCache:
         self._write(data)
 
     def _write(self, data: dict[str, Any]) -> None:
-        self.path.parent.mkdir(mode=_PRIVATE_DIR, parents=True, exist_ok=True)
-        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        fd = os.open(tmp, flags, _PRIVATE_FILE)
-        try:
-            with os.fdopen(fd, "w") as fh:
-                json.dump(data, fh)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        ensure_dir(self.path.parent)
+        if self.path.is_symlink():  # disposable cache: drop the link (never its target), then write
+            self.path.unlink()
+        atomic_write_json(self.path, data)
 
 
 def _keeps_previous(previous: Usage, new: Usage) -> bool:
