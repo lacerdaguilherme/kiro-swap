@@ -360,6 +360,30 @@ def test_st_003_ac_3_same_email_other_start_url_is_not_the_owner(tmp_path, monke
     assert result.reason == "unmanaged-account"
 
 
+def test_st_003_ac_3_unverifiable_identity_never_guesses_the_active_account_as_owner(tmp_path, monkeypatch):
+    """whoami offline (null e-mail) and an unknown fingerprint: no proof, so no write-back and no switch."""
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("x"), whoami_tag="x", whoami_email=None)
+    slots_before = all_slot_bytes(w)
+
+    result = go(w, target="2")
+
+    assert (result.switched, result.reason) == (False, "unmanaged-account")
+    assert all_slot_bytes(w) == slots_before
+    assert live_rows(w) == sample_rows("x")
+
+
+def test_st_003_ac_3_an_e_mail_and_start_url_shared_by_two_accounts_is_not_a_proof(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("x"), whoami_tag="a")  # whoami says a@..., unknown fingerprint
+    roster = w.store.load()
+    twin = replace(roster.accounts[3], email="a@example.com", start_url=roster.accounts[1].start_url)
+    w.store.save(replace(roster, accounts={**roster.accounts, 3: twin}))
+
+    result = go(w, target="2")
+
+    assert result.reason == "unmanaged-account"
+    assert live_rows(w) == sample_rows("x")
+
+
 def test_st_003_ac_3_no_live_login_activates_the_active_slot(tmp_path, monkeypatch):
     w = make_world(tmp_path, monkeypatch, live=None, active=2, whoami_tag=None)
 
