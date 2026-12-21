@@ -36,6 +36,7 @@ UNCLAIMED_DIR = "unclaimed"
 
 _ID_RE = re.compile(r"[0-9a-f]{8}")
 _DIGITS_RE = re.compile(r"[0-9]+")
+MAX_TARGET_DIGITS = 9  # a number longer than this cannot be an account; int() of a huge one raises ValueError
 _NULLABLE_TEXT = (
     ("startUrl", "start_url"),
     ("region", "region"),
@@ -53,6 +54,14 @@ class Roster:
     active: int | None = None
     sequence: tuple[int, ...] = ()
     accounts: Mapping[int, Account] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class UnclaimedStash:
+    """A stashed live login: its id, and the ids of the older unclaimed logins deleted to keep the cap."""
+
+    id: str
+    pruned: tuple[str, ...] = ()
 
 
 def _now(*, micro: bool = False) -> str:
@@ -116,8 +125,12 @@ def _account_from_json(number: int, entry: Any) -> Account:
         raise StoreError(f"{where}: id must be 8 lowercase hex characters")
     try:
         if "alias" in entry:
-            values["alias"] = normalize_alias(str(entry["alias"]))
+            if not isinstance(entry["alias"], str):
+                raise ValidationError("alias must be text")
+            values["alias"] = normalize_alias(entry["alias"])
         if "priority" in entry:
+            if not _is_int(entry["priority"]):
+                raise ValidationError("priority must be a whole number")
             values["priority"] = normalize_priority(entry["priority"])
         if "threshold" in entry:
             values["threshold"] = normalize_threshold(entry["threshold"])
@@ -169,8 +182,8 @@ def _roster_from_json(raw: Any) -> Roster:
         raise StoreError(f"{SEQUENCE_NAME}: activeAccountNumber must be a number or null")
     accounts: dict[int, Account] = {}
     for key, entry in entries.items():
-        if not _DIGITS_RE.fullmatch(key):
-            raise StoreError(f"{SEQUENCE_NAME}: account key {key!r} is not a number")
+        if not _DIGITS_RE.fullmatch(key) or str(int(key)) != key:
+            raise StoreError(f"{SEQUENCE_NAME}: account key {key!r} is not a plain number")
         accounts[int(key)] = _account_from_json(int(key), entry)
     roster = Roster(active=active, sequence=tuple(sequence), accounts=accounts)
     _check_structure(roster)
@@ -215,11 +228,14 @@ def _rows_to_json(rows: AccountRows) -> dict[str, Any]:
 
 
 def _load_json(path: Path) -> Any:
+    """Parsed JSON of a kswap file; unreadable, not UTF-8 text or not JSON is StoreError (never a bare ValueError)."""
     try:
         return read_json(path)
     except FileNotFoundError:
         raise
-    except (OSError, ValidationError) as exc:
+    except UnicodeDecodeError:
+        raise StoreError(f"cannot read {path}: it is not UTF-8 text") from None
+    except (OSError, ValueError, ValidationError) as exc:
         raise StoreError(f"cannot read {path}: {exc}") from exc
 
 
@@ -275,9 +291,9 @@ class Store:
         """NUM, then ALIAS, then E-MAIL (case-insensitive); an ambiguous e-mail is an error."""
         target = target.strip()
         if _DIGITS_RE.fullmatch(target):
-            acct = roster.accounts.get(int(target))
+            acct = roster.accounts.get(int(target)) if len(target) <= MAX_TARGET_DIGITS else None
             if acct is None:
-                raise ConfigError(f"no account number {int(target)}")
+                raise ConfigError(f"no account number {target[:MAX_TARGET_DIGITS]}{'...' if len(target) > MAX_TARGET_DIGITS else ''}")
             return acct
         accounts = [roster.accounts[n] for n in roster.sequence]
         for acct in accounts:
@@ -314,7 +330,11 @@ class Store:
             raise StoreError(f"slot file {path.name} of account {account.number} is missing") from None
         rows = _rows_from_json(raw, path.name)
         if account.fingerprint is not None and rows.fingerprint != account.fingerprint:
-            raise StoreError(f"slot file {path.name} does not match the fingerprint in {SEQUENCE_NAME}")
+            raise StoreError(
+                f"slot file {path.name} of account {account.number} does not match the fingerprint in {SEQUENCE_NAME} "
+                f"(a `kswap add` or `kswap login` was interrupted); repair it with `kswap add` or "
+                f"`kswap login {account.number}` while logged in to that account"
+            )
         return rows
 
     def write_slot(self, account_id: str, rows: AccountRows) -> None:
@@ -327,8 +347,9 @@ class Store:
 
     # unclaimed live logins (DD-5)
 
-    def stash_unclaimed(self, rows: AccountRows) -> str:
-        """Keep a live login that no slot owns; returns its id. At most UNCLAIMED_CAP are kept."""
+    def stash_unclaimed_report(self, rows: AccountRows) -> UnclaimedStash:
+        """Keep a live login that no slot owns. At most UNCLAIMED_CAP are kept: the ids of the
+        oldest ones it had to delete come back in `pruned`, so the caller can say so."""
         while True:
             uid = secrets.token_hex(4)
             path = self._slot_path(uid, folder=UNCLAIMED_DIR)
@@ -336,8 +357,11 @@ class Store:
                 break
         ensure_dir(path.parent)
         atomic_write_json(path, _rows_to_json(rows))
-        self._prune_unclaimed()
-        return uid
+        return UnclaimedStash(uid, self._prune_unclaimed())
+
+    def stash_unclaimed(self, rows: AccountRows) -> str:
+        """`stash_unclaimed_report(rows).id`; use the report when the caller must warn about a pruned login."""
+        return self.stash_unclaimed_report(rows).id
 
     def _unclaimed_entries(self) -> list[tuple[str, Path, Any]]:
         """(savedAt, path, parsed) oldest first; an unreadable file counts as oldest."""
@@ -347,14 +371,17 @@ class Store:
             try:
                 raw = read_json(path)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
-            except (OSError, ValidationError):
+            except (OSError, ValueError, ValidationError):
                 raw, saved = None, ""
-            found.append((saved, path, raw))
+            found.append((saved if isinstance(saved, str) else "", path, raw))
         return sorted(found, key=lambda e: (e[0], e[1].name))
 
-    def _prune_unclaimed(self) -> None:
+    def _prune_unclaimed(self) -> tuple[str, ...]:
+        pruned = []
         for _, path, _ in self._unclaimed_entries()[:-UNCLAIMED_CAP]:
             path.unlink(missing_ok=True)
+            pruned.append(path.stem)
+        return tuple(pruned)
 
     def list_unclaimed(self) -> list[dict[str, Any]]:
         """Metadata only (id, savedAt, fingerprint, token types, expiry, key names): no values."""

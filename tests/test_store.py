@@ -410,3 +410,106 @@ def test_dd_5_purge_unclaimed_removes_one_and_unknown_id_raises(st):
         st.purge_unclaimed(uid)
     with pytest.raises(ConfigError):
         st.purge_unclaimed("../x")
+
+
+# --- ST-001/AC-2: a file that is not UTF-8 text is a StoreError, never a bare UnicodeDecodeError --------------------
+
+
+def test_st_001_ac_2_sequence_json_that_is_not_utf8_is_a_store_error(st):
+    st.root.mkdir(parents=True)
+    (st.root / "sequence.json").write_bytes(b'{"schemaVersion": 1, "x": "\xff"}')
+
+    with pytest.raises(StoreError, match="not UTF-8"):
+        st.load()
+
+
+def test_st_001_ac_2_a_slot_file_that_is_not_utf_8_is_a_store_error(st):
+    acct = make_account(1, "aaaaaaaa")
+    st.write_slot(acct.id, make_rows())
+    (st.root / "credentials" / "aaaaaaaa.json").write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(StoreError, match="not UTF-8"):
+        st.read_slot(acct)
+
+
+def test_st_001_ac_2_one_binary_file_in_unclaimed_does_not_break_listing_or_stashing(st):
+    st.stash_unclaimed(make_rows("client-a"))
+    (st.root / "unclaimed" / "deadbeef.json").write_bytes(b"\xff\xfe")
+
+    listed = st.list_unclaimed()
+    uid = st.stash_unclaimed(make_rows("client-b"))
+
+    assert {"id": "deadbeef", "savedAt": None, "error": "unreadable"} in listed
+    assert uid in {item["id"] for item in st.list_unclaimed()}
+
+
+# --- ST-001/AC-3: the unclaimed cap is reported, not silent --------------------------------------------------------
+
+
+def test_st_001_ac_3_the_sixth_unclaimed_login_reports_the_one_it_pushed_out(st):
+    ids = [st.stash_unclaimed_report(make_rows(f"client-{i}")) for i in range(6)]
+
+    assert all(report.pruned == () for report in ids[:5])
+    assert ids[5].pruned == (ids[0].id,)
+    kept = {item["id"] for item in st.list_unclaimed()}
+    assert ids[0].id not in kept and ids[5].id in kept and len(kept) == 5
+
+
+def test_st_001_ac_3_stash_unclaimed_stays_a_wrapper_that_returns_the_id(st):
+    uid = st.stash_unclaimed(make_rows())
+
+    assert isinstance(uid, str) and [item["id"] for item in st.list_unclaimed()] == [uid]
+
+
+def test_st_001_ac_3_an_unreadable_unclaimed_file_is_the_first_to_go_and_is_reported(st):
+    st.root.joinpath("unclaimed").mkdir(parents=True)
+    (st.root / "unclaimed" / "deadbeef.json").write_bytes(b"\xff")
+    for i in range(4):
+        st.stash_unclaimed(make_rows(f"client-{i}"))
+
+    report = st.stash_unclaimed_report(make_rows("client-new"))
+
+    assert report.pruned == ("deadbeef",)
+
+
+# --- ST-001/AC-3: a slot that disagrees with the roster names the repair ------------------------------------------
+
+
+def test_st_001_ac_3_a_slot_whose_fingerprint_differs_from_the_roster_names_the_repair(st):
+    rows = make_rows("client-new")
+    acct = make_account(1, "aaaaaaaa", fingerprint="client-old")
+    st.write_slot(acct.id, rows)
+
+    with pytest.raises(StoreError) as error:
+        st.read_slot(acct)
+
+    message = str(error.value)
+    assert "kswap add" in message and "kswap login 1" in message and "aaaaaaaa.json" in message
+    assert "client-new" not in message and "client-old" not in message
+
+
+# --- ST-001/AC-2 and AC-4: strict keys and types, no cheap crash on a huge target ----------------------------------
+
+
+def _account_json(tag: str, **over):
+    return {"email": f"{tag}@x", "startUrl": None, "region": None, "profileArn": None, "id": tag * 8,
+            "fingerprint": None, "tokenType": "odic", "kiroCliVersion": None, "added": "t", **over}
+
+
+def test_st_001_ac_2_two_account_keys_that_mean_the_same_number_are_refused():
+    raw = {"schemaVersion": 1, "activeAccountNumber": None, "sequence": [1],
+           "accounts": {"1": _account_json("a"), "01": _account_json("b")}}
+
+    with pytest.raises(StoreError, match="not a plain number"):
+        store_mod._roster_from_json(raw)
+
+
+@pytest.mark.parametrize("over", [{"priority": 1.9}, {"priority": True}, {"alias": None}, {"alias": 5}])
+def test_st_001_ac_2_alias_and_priority_must_have_the_right_json_type(over):
+    with pytest.raises(StoreError):
+        store_mod._account_from_json(1, _account_json("a", **over))
+
+
+def test_st_001_ac_4_a_target_with_thousands_of_digits_is_a_clean_error(st):
+    with pytest.raises(ConfigError, match="no account number"):
+        st.resolve(Roster(), "9" * 5000)
