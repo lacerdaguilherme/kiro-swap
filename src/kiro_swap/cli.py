@@ -69,6 +69,9 @@ def translate(argv: Sequence[str]) -> list[str]:
     head, rest = list(argv[:lead]), list(argv[lead:])
     if not rest:
         return list(argv)
+    flag, equals, glued = rest[0].partition("=")  # argparse also accepts `--switch-to=2`
+    if equals and LEGACY_FLAGS.get(flag, (None, 0))[1]:
+        return [LEGACY_FLAGS[flag][0], glued, *rest[1:], *head]
     if rest[0] not in LEGACY_FLAGS:
         return [*head, SUBCOMMAND_ALIASES.get(rest[0], rest[0]), *rest[1:]]
     command, operand = LEGACY_FLAGS[rest[0]]
@@ -252,6 +255,8 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
         _check_config(operands)
     if command in ("alias", "priority") and args.unset and len(operands) != 1:
         raise UsageError(f"'{command} --unset' takes exactly one account")
+    if command == "unclaimed" and args.purge_id == "":
+        raise UsageError("'unclaimed --purge' requires a non-empty ID")
     if command == "export" and operands[0] == "-" and not args.print_secrets:
         raise UsageError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
 
@@ -503,7 +508,7 @@ def _cmd_import(args: argparse.Namespace) -> int:
 
 def _cmd_unclaimed(args: argparse.Namespace) -> int:
     store = _store()
-    if args.purge_id:
+    if args.purge_id is not None:
         maintenance.unclaimed_purge(store, args.purge_id)
         _out(f"Removed unclaimed login {args.purge_id}")
         return EXIT_OK
@@ -555,9 +560,19 @@ def _refuse_root() -> None:
         raise KswapError(f"Do not run {PROG} as root (unless running in a container; or set {ENV_ALLOW_ROOT}=1)")
 
 
+def _message(exc: BaseException) -> str:
+    """What the user reads: a KswapError as is; an OS error as the system said it, plus the path (it never
+    holds token content); anything else is a bug, shown by type only (--debug has the traceback)."""
+    if isinstance(exc, KswapError):
+        return str(exc)
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"{exc.strerror}: {exc.filename!r}" if exc.filename else exc.strerror
+    return f"unexpected error ({type(exc).__name__})"
+
+
 def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> int:
     """Exit 1: `kswap: error: MESSAGE` on stderr, or the JSON envelope on stdout with --json."""
-    message = str(exc) if isinstance(exc, KswapError) else f"unexpected error ({type(exc).__name__})"
+    message = _message(exc)
     if debug:
         traceback.print_exception(exc, file=sys.stderr)
     if args is not None and args.json:
