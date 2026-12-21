@@ -1,0 +1,79 @@
+"""File helpers for credentials: 0700 directories, 0600 files, atomic writes,
+and no writing through a symlink (NFR-S1)."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import stat
+from pathlib import Path
+from typing import Any
+
+from .exceptions import ValidationError
+
+DIR_MODE = 0o700
+FILE_MODE = 0o600
+
+
+def ensure_dir(path: Path) -> Path:
+    """Create `path` and missing parents as 0700; tighten (never loosen) an existing leaf."""
+    path = Path(path)
+    missing = [p for p in (path, *path.parents) if not p.exists()]
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=DIR_MODE)
+        except FileExistsError:
+            continue
+        os.chmod(directory, DIR_MODE)  # mkdir's mode is masked by the umask
+    current = stat.S_IMODE(path.stat().st_mode)
+    if current & 0o077:
+        os.chmod(path, current & ~0o077)
+    return path
+
+
+def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_symlink: bool = False) -> None:
+    """Write `text` to `path` via a 0600 temp file in the same directory, fsync, rename.
+
+    A symlink at `path` is refused (ValidationError) unless `follow_symlink` is True,
+    in which case the link's target is replaced and the link stays.
+    """
+    path = Path(path)
+    if path.is_symlink():
+        if not follow_symlink:
+            raise ValidationError(f"refusing to write through a symlink: {path}")
+        path = path.resolve()
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write_json(path: Path, obj: Any) -> None:
+    atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
+
+
+def read_json(path: Path) -> Any:
+    """Parsed JSON; OSError for an unreadable file, ValidationError for bad JSON."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise ValidationError(f"{path} is not valid JSON: {exc}") from exc

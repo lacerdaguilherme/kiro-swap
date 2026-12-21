@@ -1,0 +1,67 @@
+"""Where files live. Every function reads the environment on each call, so tests
+can point HOME, XDG_DATA_HOME and KSWAP_HOME at a temporary directory.
+
+kiro-cli keeps its database in `<data dir>/kiro-cli/data.sqlite3` with the XDG
+data dir (kiro-cli 3.13.0, .context/docs/references/kiro-auth.md).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+
+def _xdg_data_home() -> Path:
+    """$XDG_DATA_HOME when set to an absolute path (the XDG rule), else ~/.local/share."""
+    raw = os.environ.get("XDG_DATA_HOME", "")
+    if raw and os.path.isabs(raw):
+        return Path(raw)
+    return Path.home() / ".local" / "share"
+
+
+def data_root() -> Path:
+    """kswap's own directory: $KSWAP_HOME, else <xdg data>/kiro-swap."""
+    raw = os.environ.get("KSWAP_HOME", "")
+    if raw:
+        return Path(raw).expanduser()
+    return _xdg_data_home() / "kiro-swap"
+
+
+def kiro_data_dir() -> Path:
+    return _xdg_data_home() / "kiro-cli"
+
+
+def kiro_db() -> Path:
+    return kiro_data_dir() / "data.sqlite3"
+
+
+def kiro_refresh_lock() -> Path:
+    return kiro_data_dir() / ".refresh.lock"
+
+
+def sequence_file() -> Path:
+    return data_root() / "sequence.json"
+
+
+def credentials_dir() -> Path:
+    return data_root() / "credentials"
+
+
+def backups_dir() -> Path:
+    return data_root() / "backups"
+
+
+def scratch_dir() -> Path:
+    return data_root() / "scratch"
+
+
+def cache_dir() -> Path:
+    return data_root() / "cache"
+
+
+def settings_file() -> Path:
+    return data_root() / "settings.json"
+
+
+def lock_file() -> Path:
+    return data_root() / ".lock"
