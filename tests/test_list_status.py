@@ -169,7 +169,7 @@ def test_st_005_ac_4_usable_first_puts_credit_first_then_unknown_then_exhausted_
 def test_st_005_ac_4_usable_first_is_stable_for_equal_keys():
     views = [view(n, known(10.0)) for n in (1, 2, 3)] + [view(n, Usage()) for n in (4, 5)]
     assert [v.account.number for v in listing.order_usable_first(views)] == [1, 2, 3, 4, 5]
-    assert [v.account.number for v in listing.order_usable_first(list(reversed(views)))] == [5, 4, 3, 2, 1]
+    assert [v.account.number for v in listing.order_usable_first(list(reversed(views)))] == [3, 2, 1, 5, 4]
 
 
 def test_st_005_ac_4_list_usable_first_flag_reorders_and_default_is_by_number(tmp_path):
@@ -341,3 +341,40 @@ def test_st_005_ac_1_error_envelope_names_the_type_and_dumps_is_deterministic():
     out = json_output.dumps({"b": 1, "a": "ação"})
     assert out == '{\n  "b": 1,\n  "a": "ação"\n}'
     assert out == json_output.dumps({"b": 1, "a": "ação"})
+
+
+# --- the live login read ----------------------------------------------------------------------
+
+
+def test_st_005_ac_1_a_missing_database_reads_as_not_logged_in_and_status_says_why(tmp_path):
+    s = build(tmp_path, count=1, live=1)
+    gone = tmp_path / "missing.sqlite3"
+    result = listing.status(s.store, s.roster, s.cli, s.env, s.cache, ttl_seconds=TTL, now=NOW, db=gone, proc_root=tmp_path)
+    assert not result.logged_in and result.active is None and result.db_error
+    assert "Database:" in printer.format_status(result)
+    assert s.cli_calls("chat") == []
+
+
+def test_st_005_ac_1_a_login_without_fingerprint_matches_the_active_account_without_one(tmp_path):
+    from helpers_db import make_db, sample_rows
+    from helpers_foundation import make_account, make_roster
+    from kiro_swap.store import Store
+
+    social = sample_rows("soc", ttype="social")
+    assert social.fingerprint is None
+    store = Store(tmp_path / "kswap")
+    mine = make_account(1, "00000001", token_type="social")
+    db = make_db(tmp_path / "social.sqlite3", social)
+    s = build(tmp_path / "s", count=1, live=1)
+    owned = make_roster(mine, active=1)
+    assert listing.read_live(store, owned, db).owner == mine
+    assert listing.read_live(store, make_roster(mine, active=None), db).unmanaged
+    other = make_roster(make_account(2, "00000002", fingerprint="abcd" * 4), active=2)
+    assert listing.read_live(store, other, db).unmanaged
+    assert s.cli_calls() == []
+
+
+def test_st_005_ac_1_status_for_an_active_account_without_a_reading_says_so(tmp_path):
+    s = build(tmp_path, count=1, live=1, chat={"rc": 1})
+    text = printer.format_status(run_status(s, tmp_path), now=NOW)
+    assert "Credits: unavailable" in text
