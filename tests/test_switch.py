@@ -440,8 +440,7 @@ def test_st_003_ac_5_only_one_account_is_a_noop(tmp_path, monkeypatch):
 def test_st_003_ac_5_no_valid_target_is_a_noop(tmp_path, monkeypatch):
     w = make_world(tmp_path, monkeypatch)
     roster = w.store.load()
-    w.store.save(replace(roster, accounts={**roster.accounts, 2: replace(roster.accounts[2], disabled=True),
-                                           3: replace(roster.accounts[3], disabled=True)}))
+    w.store.save(replace(roster, accounts={n: replace(a, disabled=True) for n, a in roster.accounts.items()}))
 
     result = go(w)
 
@@ -452,9 +451,9 @@ def test_st_003_ac_5_no_valid_target_is_a_noop(tmp_path, monkeypatch):
 def test_st_003_ac_5_candidates_exhausted_is_a_noop(tmp_path, monkeypatch):
     w = make_world(tmp_path, monkeypatch, tags=("a", "b"))
     now = datetime.now(timezone.utc).isoformat()
-    usages = {2: Usage(status="ok", used=1000, limit=1000, fetched_at=now, semantics="used")}
+    spent = Usage(status="ok", used=1000, limit=1000, fetched_at=now, semantics="used")
 
-    result = go(w, strategy="next-available", usages=usages)
+    result = go(w, strategy="next-available", usages={1: spent, 2: spent})
 
     assert_noop(result, "candidates-exhausted")
     assert live_rows(w) == sample_rows("a")
@@ -467,7 +466,7 @@ def test_st_003_ac_5_unmanaged_account_is_a_noop_with_a_reason(tmp_path, monkeyp
 
 
 def test_st_003_ac_5_to_dict_has_the_documented_json_shape(tmp_path, monkeypatch):
-    w = make_world(tmp_path, monkeypatch)
+    w = make_world(tmp_path, monkeypatch, whoami_email=None)
 
     payload = go(w, target="2").to_dict()
 
@@ -495,7 +494,7 @@ def test_st_003_ac_6_running_kiro_cli_adds_a_warning_with_the_pids(tmp_path, mon
 
 
 def test_st_003_ac_6_no_running_kiro_cli_means_no_warning(tmp_path, monkeypatch):
-    w = make_world(tmp_path, monkeypatch)
+    w = make_world(tmp_path, monkeypatch, whoami_email=None)
 
     result = go(w, target="2")
 
