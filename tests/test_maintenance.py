@@ -98,6 +98,11 @@ def test_st_007_ac_3_purge_without_yes_and_without_a_way_to_ask_is_refused(full)
     assert (full.root / "sequence.json").exists() and (full.root / "credentials").is_dir()
 
 
+def test_st_007_ac_3_the_purge_list_is_exactly_the_kswap_owned_paths_relative_to_its_root():
+    assert sorted(maintenance.PURGE_TARGETS) == sorted(PURGED)
+    assert all("/" not in name and not name.startswith(".") for name in maintenance.PURGE_TARGETS)
+
+
 def test_st_007_ac_3_purge_asks_first_listing_what_goes_and_what_stays(full):
     asked = []
     maintenance.purge_all(full, yes=False, confirm=lambda message: asked.append(message) or True)

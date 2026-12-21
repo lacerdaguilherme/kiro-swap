@@ -129,7 +129,7 @@ def test_st_007_ac_1_set_checks_choices_and_lists_the_allowed_ones(cfg):
 
 
 def test_st_007_ac_1_unknown_key_is_refused_with_a_close_suggestion(cfg):
-    with pytest.raises(ConfigError, match="usage.cacheSeconds"):
+    with pytest.raises(ConfigError, match=r"did you mean 'usage\.cacheSeconds'\?"):
         settings.set_value(cfg, "usage.cachSeconds", "10")
     assert not cfg.exists()
 
@@ -142,9 +142,9 @@ def test_st_007_ac_1_unknown_key_without_a_close_match_names_no_suggestion(cfg):
 
 
 def test_st_007_ac_1_get_and_unset_also_refuse_unknown_keys(cfg):
-    with pytest.raises(ConfigError, match="ui.theme"):
+    with pytest.raises(ConfigError, match=r"did you mean 'ui\.theme'\?"):
         settings.get(cfg, "ui.them")
-    with pytest.raises(ConfigError, match="ui.theme"):
+    with pytest.raises(ConfigError, match=r"did you mean 'ui\.theme'\?"):
         settings.unset(cfg, "ui.them")
 
 
