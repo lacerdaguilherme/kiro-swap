@@ -276,19 +276,18 @@ def test_st_004_ac_2_the_confirmation_prompt_runs_outside_the_lock_and_the_roste
     assert roster.accounts[2].email == "x@example.com"
 
 
-def test_st_004_ac_2_slot_taken_by_someone_else_while_asking_is_refused(tmp_path, monkeypatch):
+def test_st_004_ac_2_slot_given_to_a_different_account_while_asking_is_refused(tmp_path, monkeypatch):
     w = make_world(tmp_path, monkeypatch, tags=("a", "b"), live=sample_rows("x"), whoami_tag="x")
 
     def confirm(prompt: str) -> bool:
         roster = w.store.load()
-        accts = {n: a for n, a in roster.accounts.items() if n != 2}
-        w.store.save(replace(roster, sequence=(1,), accounts=accts))
+        w.store.save(replace(roster, accounts={**roster.accounts, 2: replace(roster.accounts[2], id="99999999")}))
         return True
 
     with pytest.raises(ConfigError, match="changed"):
         add(w, slot=2, confirm=confirm)
 
-    assert set(w.store.load().accounts) == {1}
+    assert w.store.load().accounts[2].id == "99999999" and len(slot_files(w)) == 2
 
 
 # --- ST-004/AC-3: remove ------------------------------------------------------------------------------
