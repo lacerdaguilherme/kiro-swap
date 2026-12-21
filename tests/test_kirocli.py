@@ -341,3 +341,26 @@ def test_st_005_ac_2_usage_text_passes_the_given_env_through(tmp_path):
     assert call["has_api_key"] is False
     assert call["xdg"] == str(tmp_path / "xdg")
     assert call["no_color"] == "1"
+
+
+def test_st_003_ac_7_locate_skips_kswap_bin_even_for_a_non_shim_binary(tmp_path):
+    inside = make_fake_kiro(tmp_path / "home" / ".kswap" / "bin")  # content is not shim-like
+    real = make_fake_kiro(tmp_path / "real")
+    env = base_env(f"{inside.parent}{os.pathsep}{real.parent}")
+    assert locate_kiro_cli(env) == real
+
+
+def test_st_003_ac_7_locate_ignores_empty_path_entries(tmp_path, monkeypatch):
+    local = make_fake_kiro(tmp_path / "cwd")  # an empty PATH entry means the cwd: never trusted
+    real = make_fake_kiro(tmp_path / "real")
+    monkeypatch.chdir(local.parent)
+    assert locate_kiro_cli(base_env(f"{os.pathsep}{real.parent}")) == real
+
+
+def test_st_003_ac_7_locate_skips_a_symlink_into_kswap_bin_even_for_a_non_shim_binary(tmp_path):
+    inside = make_fake_kiro(tmp_path / "home" / ".kswap" / "bin")
+    link_dir = tmp_path / "links"
+    link_dir.mkdir()
+    (link_dir / "kiro-cli").symlink_to(inside)
+    real = make_fake_kiro(tmp_path / "real")
+    assert locate_kiro_cli(base_env(f"{link_dir}{os.pathsep}{real.parent}")) == real

@@ -46,7 +46,7 @@ def _in_shim_dir(path: Path) -> bool:
 
 
 def _is_shim(path: Path) -> bool:
-    """The kiro-swap (npm) shim: lives in ~/.kswap/bin, or names its runner in its text."""
+    """Anything in ~/.kswap/bin (directly or via a symlink), or a file naming the shim runner."""
     if _in_shim_dir(path) or _in_shim_dir(path.resolve()):
         return True
     try:
@@ -67,7 +67,7 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
             raise KiroCliError(f"{ENV_OVERRIDE} is not an executable file: {override}")
         return path
     for entry in env.get("PATH", "").split(os.pathsep):
-        if not entry or _in_shim_dir(Path(entry)):
+        if not entry:
             continue
         candidate = Path(entry) / CLI_NAME
         if _is_executable_file(candidate) and not _is_shim(candidate):
