@@ -419,7 +419,7 @@ def test_st_001_ac_2_sequence_json_that_is_not_utf8_is_a_store_error(st):
     st.root.mkdir(parents=True)
     (st.root / "sequence.json").write_bytes(b'{"schemaVersion": 1, "x": "\xff"}')
 
-    with pytest.raises(StoreError, match="not UTF-8"):
+    with pytest.raises(StoreError, match="not valid UTF-8"):
         st.load()
 
 
@@ -428,7 +428,7 @@ def test_st_001_ac_2_a_slot_file_that_is_not_utf_8_is_a_store_error(st):
     st.write_slot(acct.id, make_rows())
     (st.root / "credentials" / "aaaaaaaa.json").write_bytes(b"\xff\xfe\x00")
 
-    with pytest.raises(StoreError, match="not UTF-8"):
+    with pytest.raises(StoreError, match="not valid UTF-8"):
         st.read_slot(acct)
 
 
