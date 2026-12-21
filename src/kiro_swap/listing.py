@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from . import kirocli, paths
-from .exceptions import DbError, KiroCliError, StoreError
+from .exceptions import DbError, KiroCliError, StoreError, ValidationError
 from .kirodb import read_account_rows
 from .models import USAGE_STALE, USAGE_UNAVAILABLE, Account, Usage
 from .store import Roster, Store
@@ -120,7 +120,7 @@ def _read_active(acct: Account, cli: Path, env: Mapping[str, str], cache: UsageC
     if usage.status != USAGE_UNAVAILABLE and acct.fingerprint:
         try:
             cache.put(acct.fingerprint, usage)
-        except OSError:  # the cache is disposable: a reading that cannot be stored is still shown
+        except (OSError, ValidationError):  # the cache is disposable: a reading that cannot be stored is still shown
             pass
     return usage
 
