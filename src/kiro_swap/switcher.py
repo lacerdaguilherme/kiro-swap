@@ -200,7 +200,7 @@ class _Decision:
                 return None
             if self.owner.number == self.target.number:
                 return self._already_active(self.owner)
-            self._write_back(live, self.owner)
+            self._write_back(live, self.owner, rows)
         return rows
 
     def _prove_owner(self, live: AccountRows) -> Account | None:
@@ -225,19 +225,25 @@ class _Decision:
         raise ConfigError(problem)
 
     def _keep_unsaved(self, live: AccountRows, target_rows: AccountRows) -> None:
-        """--force skips the write-back, so a login that no slot will hold is kept in unclaimed (DD-5)."""
+        """A login that no slot will hold and that the switch overwrites is kept in unclaimed (DD-5):
+        `--force` skips the write-back, and a refused write-back leaves the live login unsaved."""
         if live.auth_kv == target_rows.auth_kv:
             return
         stash = self.store.stash_unclaimed_report(live)
         self.warnings.append(f"the live login was kept in unclaimed ({stash.id})")
         self.warnings.extend(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}" for gone in stash.pruned)
 
-    def _write_back(self, live: AccountRows, owner: Account) -> None:
-        """Save the live login (possibly refreshed by kiro-cli) in the owner's slot, before the COMMIT."""
+    def _write_back(self, live: AccountRows, owner: Account, target_rows: AccountRows) -> None:
+        """Save the live login (possibly refreshed by kiro-cli) in the owner's slot, before the COMMIT.
+
+        When that is refused the live login is about to be overwritten: unless the slot already
+        holds it, it is kept in unclaimed, so the (maybe rotated) refresh token is not lost."""
         previous = self.store.read_slot(owner)
         problem = _writeback_problem(live, previous)
         if problem is not None:
             self.warnings.append(f"the live login was not saved to account {owner.number}: {problem}")
+            if live.auth_kv != previous.auth_kv:
+                self._keep_unsaved(live, target_rows)
             return
         self.store.write_slot(owner.id, live)
         if live.fingerprint == owner.fingerprint:
