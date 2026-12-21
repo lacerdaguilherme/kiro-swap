@@ -196,8 +196,8 @@ def normalize_alias(value: str) -> str:
     return alias
 
 
-_PRIORITY_RE = re.compile(r"[0-9]+", re.ASCII)
-_DECIMAL_RE = re.compile(r"[0-9]+(\.[0-9]+)?", re.ASCII)
+_PRIORITY_RE = re.compile(r"[0-9]+")
+_DECIMAL_RE = re.compile(r"[0-9]+(\.[0-9]+)?")
 _MAX_NUMBER_TEXT = 32  # int() refuses 4300+ digits with ValueError; nothing valid is this long
 
 
