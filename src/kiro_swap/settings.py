@@ -1,0 +1,202 @@
+"""settings.json: a closed set of typed keys with defaults (UC-10, FR-09).
+
+The file is `{"schemaVersion": 1, "settings": {"<key>": <value>}}` and holds only the
+keys the user set; everything else reads as its default. A file that is not valid
+JSON or has a bad value is a ConfigError, never silent defaults. Keys this version
+does not know are kept when the file is rewritten and reported by `to_json`.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping
+
+from . import paths
+from .exceptions import ConfigError
+from .fsutil import atomic_write_text, ensure_dir
+
+SCHEMA_VERSION = 1
+_INT_RE = re.compile(r"-?[0-9]+")
+_TRUE = ("true", "1", "yes", "on")
+_FALSE = ("false", "0", "no", "off")
+
+
+@dataclass(frozen=True)
+class Key:
+    """One setting: `kind` is int, bool or choice; `lo`/`hi` bound an int."""
+
+    kind: str
+    default: Any
+    lo: int | None = None
+    hi: int | None = None
+    choices: tuple[str, ...] = ()
+
+    def describe(self) -> str:
+        if self.kind == "int":
+            return f"an integer from {self.lo} to {self.hi}"
+        if self.kind == "bool":
+            return "true or false"
+        return "one of " + ", ".join(self.choices)
+
+
+# kswap-only keys (design Data Model); phase 2 adds autoswitch.*.
+# backups.keep starts at 5 because kirodb never prunes below that many backups.
+KEYS: Mapping[str, Key] = {
+    "usage.cacheSeconds": Key("int", 300, lo=0, hi=86400),
+    "strategy.default": Key("choice", "rotate", choices=("rotate", "best", "next-available")),
+    "backups.keep": Key("int", 5, lo=5, hi=100),
+    "updates.check": Key("bool", True),
+    "ui.theme": Key("choice", "auto", choices=("dark", "light", "auto")),
+    "ui.orgTag": Key("choice", "auto", choices=("auto", "on", "off")),
+}
+
+
+@dataclass(frozen=True)
+class Item:
+    key: str
+    value: Any
+    is_set: bool
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What the file holds: `values` for known keys, `unknown` for the rest."""
+
+    values: Mapping[str, Any] = field(default_factory=dict)
+    unknown: Mapping[str, Any] = field(default_factory=dict)
+
+    def value(self, key: str) -> Any:
+        """The value set by the user, else the default."""
+        return self.values.get(key, _spec(key).default)
+
+    def is_set(self, key: str) -> bool:
+        return key in self.values
+
+
+def config_path() -> Path:
+    return paths.settings_file()
+
+
+def _spec(key: str) -> Key:
+    spec = KEYS.get(key)
+    if spec is None:
+        near = difflib.get_close_matches(key, KEYS, n=1)
+        hint = f" (did you mean {near[0]!r}?)" if near else ""
+        raise ConfigError(f"unknown setting {key!r}{hint}; known: {', '.join(KEYS)}")
+    return spec
+
+
+def _check(key: str, value: Any) -> Any:
+    """`value` already typed (from JSON or `_parse`): the same value if it fits, else ConfigError."""
+    spec = _spec(key)
+    if spec.kind == "int":
+        if isinstance(value, bool) or not isinstance(value, int) or not spec.lo <= value <= spec.hi:
+            raise ConfigError(f"{key}: must be {spec.describe()}")
+    elif spec.kind == "bool":
+        if not isinstance(value, bool):
+            raise ConfigError(f"{key}: must be {spec.describe()}")
+    elif value not in spec.choices:
+        raise ConfigError(f"{key}: must be {spec.describe()}")
+    return value
+
+
+def _parse(key: str, raw: str) -> Any:
+    """Text from the command line to the key's type, then range-checked."""
+    spec = _spec(key)
+    text = raw.strip()
+    if spec.kind == "int":
+        value: Any = int(text) if _INT_RE.fullmatch(text) else None
+    elif spec.kind == "bool":
+        value = True if text.lower() in _TRUE else False if text.lower() in _FALSE else None
+    else:
+        value = text
+    return _check(key, value)
+
+
+def load(path: Path | None = None) -> Settings:
+    """The settings in `path` (default: config_path()); an absent file means all defaults."""
+    path = Path(path) if path is not None else config_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return Settings()
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
+    try:
+        raw = json.loads(text)
+    except ValueError as exc:
+        raise ConfigError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, dict) or raw.get("schemaVersion") != SCHEMA_VERSION or isinstance(raw.get("schemaVersion"), bool):
+        raise ConfigError(f"{path}: expected an object with schemaVersion {SCHEMA_VERSION}")
+    stored = raw.get("settings")
+    if not isinstance(stored, dict):
+        raise ConfigError(f"{path}: 'settings' must be an object")
+    known = {k: _check(k, v) for k, v in stored.items() if k in KEYS}
+    return Settings(values=known, unknown={k: v for k, v in stored.items() if k not in KEYS})
+
+
+def _save(path: Path, current: Settings) -> None:
+    body = {"schemaVersion": SCHEMA_VERSION, "settings": {**current.unknown, **current.values}}
+    try:
+        ensure_dir(path.parent)
+        # settings.json may be a symlink into a dotfiles repo: the only file kswap writes through one.
+        atomic_write_text(path, json.dumps(body, indent=2, ensure_ascii=False) + "\n", follow_symlink=True)
+    except OSError as exc:
+        raise ConfigError(f"cannot write {path}: {exc}") from exc
+
+
+def _item(current: Settings, key: str) -> Item:
+    return Item(key, current.value(key), current.is_set(key))
+
+
+def list_settings(path: Path | None = None) -> list[Item]:
+    current = load(path)
+    return [_item(current, key) for key in KEYS]
+
+
+def get(path: Path | None, key: str) -> Item:
+    _spec(key)
+    return _item(load(path), key)
+
+
+def set_value(path: Path | None, key: str, raw: str) -> Item:
+    """Convert and validate `raw`, then write it; nothing is written when it is refused."""
+    path = Path(path) if path is not None else config_path()
+    value = _parse(key, raw)
+    current = load(path)
+    updated = Settings(values={**current.values, key: value}, unknown=current.unknown)
+    _save(path, updated)
+    return _item(updated, key)
+
+
+def unset(path: Path | None, key: str) -> Item:
+    """Back to the default; a key that was not set changes nothing (and writes nothing)."""
+    path = Path(path) if path is not None else config_path()
+    _spec(key)
+    current = load(path)
+    if not current.is_set(key):
+        return _item(current, key)
+    updated = Settings(values={k: v for k, v in current.values.items() if k != key}, unknown=current.unknown)
+    _save(path, updated)
+    return _item(updated, key)
+
+
+def to_json(path: Path | None = None, key: str | None = None) -> dict[str, Any]:
+    """`config list --json` (all keys) or `config get KEY --json`; schemaVersion 1, fields only grow."""
+    path = Path(path) if path is not None else config_path()
+    if key is not None:
+        item = get(path, key)
+        return {"schemaVersion": SCHEMA_VERSION, "key": item.key, "value": item.value, "isSet": item.is_set}
+    current = load(path)
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "path": str(path),
+        "settings": [{"key": i.key, "value": i.value, "isSet": i.is_set} for i in (_item(current, k) for k in KEYS)],
+        "unrecognized": [
+            {"key": k, "suggestion": (difflib.get_close_matches(k, KEYS, n=1) or [None])[0]} for k in current.unknown
+        ],
+    }
