@@ -20,6 +20,8 @@ with open(os.path.join(here, "calls.jsonl"), "a") as fh:
     fh.write(json.dumps({{
         "argv": sys.argv[1:],
         "cwd": os.getcwd(),
+        "cwd_mode": os.stat(".").st_mode & 0o777,
+        "cwd_uid": os.stat(".").st_uid,
         "has_api_key": "KIRO_API_KEY" in os.environ,
         "xdg": os.environ.get("XDG_DATA_HOME"),
         "no_color": os.environ.get("NO_COLOR"),

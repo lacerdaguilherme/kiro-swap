@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -189,11 +190,15 @@ def running_pids(cli: Path, proc_root: Path = Path("/proc")) -> list[int]:
 def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
     """Output of `kiro-cli chat --no-interactive "/usage" --v2` (stdout + stderr, no ANSI).
 
-    Runs in the system temp dir so the empty session it creates does not land in a project.
+    `chat` loads workspace config (hooks, agents, MCP) from its cwd and trusts the workspace by
+    default, so it runs in a fresh private (0700) directory that kswap creates and removes:
+    never in the shared temp dir, where another local user could plant a `.kiro/`.
     """
-    proc = _run(
-        cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout, cwd=tempfile.gettempdir()
-    )
+    workdir = tempfile.mkdtemp(prefix="kswap-usage-")
+    try:
+        proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout, cwd=workdir)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
     if proc.returncode != 0:
         raise KiroCliError(f"kiro-cli /usage exited with {proc.returncode}")
     return strip_ansi(proc.stdout + proc.stderr)

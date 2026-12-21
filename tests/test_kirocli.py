@@ -260,14 +260,65 @@ def test_st_003_ac_6_running_pids_is_sorted(tmp_path):
 # ---- usage_text (ST-005/AC-2 input) ----
 
 
-def test_st_005_ac_2_usage_text_runs_chat_no_interactive_in_tempdir(tmp_path):
+def test_st_005_ac_2_usage_text_runs_chat_no_interactive_and_strips_ansi(tmp_path):
     cli = make_fake_kiro(tmp_path, chat={"stdout": "\x1b[1mEstimated Usage\x1b[0m\n", "stderr": "warn\n"})
     text = usage_text(cli, base_env())
-    call = calls(tmp_path)[0]
-    assert call["argv"] == ["chat", "--no-interactive", "/usage", "--v2"]
-    assert Path(call["cwd"]).resolve() == Path(tempfile.gettempdir()).resolve()
+    assert calls(tmp_path)[0]["argv"] == ["chat", "--no-interactive", "/usage", "--v2"]
     assert "\x1b" not in text
     assert "Estimated Usage" in text and "warn" in text
+
+
+def _cwd_of(tmp_path):
+    return Path(calls(tmp_path)[0]["cwd"])
+
+
+def test_st_005_ac_2_usage_text_cwd_is_a_private_dir_not_the_shared_tmp(tmp_path):
+    # a planted .kiro/ in a shared /tmp would be loaded by `chat` as workspace config
+    cli = make_fake_kiro(tmp_path, chat={"stdout": "x"})
+    usage_text(cli, base_env())
+    call = calls(tmp_path)[0]
+    cwd = Path(call["cwd"]).resolve()
+    assert cwd != Path(tempfile.gettempdir()).resolve()
+    assert cwd.name.startswith("kswap-usage-")
+    assert call["cwd_mode"] == 0o700
+    assert call["cwd_uid"] == os.getuid()
+
+
+def test_st_005_ac_2_usage_text_does_not_reuse_a_preexisting_directory(tmp_path):
+    cli = make_fake_kiro(tmp_path, chat={"stdout": "x"})
+    usage_text(cli, base_env())
+    usage_text(cli, base_env())
+    first, second = (Path(c["cwd"]) for c in calls(tmp_path))
+    assert first != second
+
+
+def test_st_005_ac_2_usage_text_removes_its_dir_afterwards(tmp_path):
+    cli = make_fake_kiro(tmp_path, chat={"stdout": "x"})
+    usage_text(cli, base_env())
+    assert not _cwd_of(tmp_path).exists()
+
+
+def test_st_005_ac_2_usage_text_removes_its_dir_when_the_child_fails(tmp_path):
+    cli = make_fake_kiro(tmp_path, chat={"stdout": "x", "rc": 1})
+    with pytest.raises(KiroCliError):
+        usage_text(cli, base_env())
+    assert not _cwd_of(tmp_path).exists()
+
+
+def test_st_005_ac_2_usage_text_removes_its_dir_on_timeout(tmp_path):
+    cli = make_fake_kiro(tmp_path, chat={"stdout": "x", "sleep": 5})
+    with pytest.raises(KiroCliError):
+        usage_text(cli, base_env(), timeout=0.3)
+    assert not _cwd_of(tmp_path).exists()
+
+
+def test_st_005_ac_2_usage_text_removes_its_dir_when_the_binary_is_missing(tmp_path, monkeypatch):
+    made = []
+    real = tempfile.mkdtemp
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda **kw: made.append(real(**kw)) or made[-1])
+    with pytest.raises(KiroCliError):
+        usage_text(tmp_path / "missing", base_env())
+    assert made and not Path(made[0]).exists()
 
 
 def test_st_005_ac_2_usage_text_nonzero_exit_is_an_error(tmp_path):
