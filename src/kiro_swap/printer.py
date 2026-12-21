@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Mapping, TextIO
 
-from .listing import AccountView, ListResult, StatusResult
+from .listing import SLOT_MISMATCH, AccountView, ListResult, StatusResult
 from .models import USAGE_STALE, USAGE_UNAVAILABLE, Usage
 from .usage import age_seconds
 
@@ -52,6 +52,8 @@ def _notes(view: AccountView, now: datetime) -> str:
     usage, notes = view.usage, []
     if view.account.disabled:
         notes.append("disabled")
+    if view.slot_problem:
+        notes.append(view.slot_problem)
     if usage.exhausted:
         notes.append("exhausted")
     if usage.status == USAGE_STALE:
@@ -82,10 +84,22 @@ def _paint(line: str, view: AccountView) -> str:
     return f"{_DIM}{line}{_RESET}" if view.account.disabled else line
 
 
+def _slot_warning(view: AccountView) -> str:
+    n = view.account.number
+    return (f"Warning: account {n} ({view.account.email}): {SLOT_MISMATCH}: its saved login is missing or is not "
+            f"this account's; run `kswap login {n}` (or `kswap add` while it is the live login) to repair it")
+
+
+def _warnings(db_error: str | None, views: tuple[AccountView, ...]) -> list[str]:
+    lines = [f"Warning: kiro-cli database: {db_error}"] if db_error else []
+    return lines + [_slot_warning(v) for v in views if v.slot_problem]
+
+
 def format_list(result: ListResult, *, color: bool = False, now: datetime | None = None) -> str:
-    """The account table: marker, slot, account, plan, credits, percent, reset date, notes."""
+    """The account table (marker, slot, account, plan, credits, percent, reset date, notes), then warnings."""
+    warnings = _warnings(result.db_error, result.accounts)
     if not result.accounts:
-        return _NO_ACCOUNTS
+        return "\n".join([_NO_ACCOUNTS, *warnings])
     now = now or datetime.now(timezone.utc)
     rows = [_row(v, now) for v in result.accounts]
     widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(_HEADERS)]
@@ -94,13 +108,15 @@ def format_list(result: ListResult, *, color: bool = False, now: datetime | None
         return "  ".join(f"{c:{a}{w}}" for c, a, w in zip(cells, _ALIGN, widths)).rstrip()
 
     body = [_paint(line(r), v) if color else line(r) for r, v in zip(rows, result.accounts)]
-    return "\n".join([line(list(_HEADERS)), *body])
+    return "\n".join([line(list(_HEADERS)), *body, *warnings])
 
 
 def _status_account(result: StatusResult, now: datetime) -> list[str]:
     view = result.active
     acct, usage = view.account, view.usage
     lines = [f"Active: {acct.number} {_label(view)}" + (" (disabled)" if acct.disabled else "")]
+    if view.slot_problem:
+        lines.append(_slot_warning(view))
     if result.plan:
         lines.append(f"Plan: {result.plan}")
     if usage.used is not None:
