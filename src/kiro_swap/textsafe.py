@@ -16,6 +16,11 @@ REPLACEMENT = "?"
 _UNSAFE = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
+def is_clean(text: str) -> bool:
+    """True when `text` has nothing `printable` would replace (a newline counts as unsafe)."""
+    return printable(text) == text
+
+
 def printable(text: str, *, keep_newlines: bool = False) -> str:
     """`text` with every character that is not safe to print replaced by `?` (newlines kept on request)."""
     return "".join(

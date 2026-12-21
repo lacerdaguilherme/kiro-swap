@@ -27,6 +27,7 @@ from .models import (
 )
 from .ownership import REGION_KEY, START_URL_KEY, email_matches, find_owner, live_identity, profile_arn, state_text
 from .store import Roster, Store
+from .textsafe import printable
 
 Confirm = Callable[[str], bool]
 
@@ -118,7 +119,7 @@ def find_existing(roster: Roster, ident: Identity) -> Account | None:
     twins = email_matches(roster, email=ident.email, start_url=ident.start_url)
     if owner is None and len(twins) > 1:
         numbers = " and ".join(str(a.number) for a in twins)
-        raise AmbiguousAccount(f"accounts {numbers} both match {ident.email}; remove one with `kswap remove` and run this again")
+        raise AmbiguousAccount(f"accounts {numbers} both match {printable(ident.email)}; remove one with `kswap remove` and run this again")
     return owner
 
 
@@ -164,7 +165,7 @@ def _confirm_overwrite(store: Store, ident: Identity, slot: int | None, confirm:
     plan = _plan(store, store.load(), ident, slot)
     if plan.replaced is None:
         return None
-    prompt = f"Slot {slot} already holds account {plan.replaced.email}. Overwrite slot {slot}? [y/N]"
+    prompt = f"Slot {slot} already holds account {printable(plan.replaced.email)}. Overwrite slot {slot}? [y/N]"
     if no_input:
         confirm = None
     _ask(prompt, confirm, hint=f"slot {slot} is used by another account and is not overwritten without confirmation")
@@ -288,12 +289,12 @@ def remove_account(
     """
     roster = store.load()
     account = store.resolve(roster, target)
-    label = f"account {account.number} ({account.email})"
+    label = printable(f"account {account.number} ({account.email})")
     if not yes:
         _ask(f"Remove {label} and its saved login? [y/N]", confirm, hint="pass --yes to remove without asking")
     if _is_live_login(roster, account):
         _ask(
-            f"Account {account.number} ({account.email}) is the login kiro-cli is using right now; this slot may be its only saved copy. Remove it anyway? [y/N]",
+            f"Account {account.number} ({printable(account.email)}) is the login kiro-cli is using right now; this slot may be its only saved copy. Remove it anyway? [y/N]",
             confirm_active,
             hint="the account is logged in to kiro-cli now; confirm explicitly (--yes does not cover the live login)",
         )

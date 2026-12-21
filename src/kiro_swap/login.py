@@ -39,6 +39,7 @@ from .locking import FileLock
 from .models import Account, AccountRows, normalize_alias
 from .ownership import REGION_KEY, START_URL_KEY, profile_arn, same_account, state_text
 from .store import Roster, Store
+from .textsafe import printable
 
 SCHEMA_VERSION = 1
 SCRATCH_PREFIX = "kswap-login-"
@@ -281,7 +282,7 @@ def _checked_slot(roster: Roster, target: Account, ident: Identity) -> Account:
         raise ConfigError(f"account {target.number} changed while logging in; nothing was changed, run login again")
     if not same_account(current, fingerprint=ident.fingerprint, email=ident.email, start_url=ident.start_url):
         raise ConfigError(
-            f"kiro-cli logged in a different account ({ident.email}) than slot {current.number}; nothing was changed"
+            f"kiro-cli logged in a different account ({printable(ident.email)}) than slot {current.number}; nothing was changed"
         )
     return current
 

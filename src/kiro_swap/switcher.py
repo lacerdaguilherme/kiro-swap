@@ -31,6 +31,7 @@ from .locking import FileLock
 from .models import REGISTRATION_KEY, Account, AccountRows, Usage
 from .ownership import LoginIdentity, find_owner, live_identity, owner_of_live
 from .store import UNCLAIMED_CAP, Roster, Store
+from .textsafe import printable
 from .strategy import (
     REASON_ALREADY_ACTIVE,
     REASON_EXHAUSTED,
@@ -290,11 +291,11 @@ def _final_reason(reason: str, swap: SwapResult) -> str:
 
 
 def _message(reason: str, target: Account) -> str:
-    label = f"account {target.number} ({target.email})"
+    label = printable(f"account {target.number} ({target.email})")
     return {
         REASON_SWITCHED: f"Switched to {label}",
         REASON_ACTIVATED: f"Activated {label}; there was no live login",
-        REASON_ALREADY_ACTIVE: f"Account {target.number} ({target.email}) is already active",
+        REASON_ALREADY_ACTIVE: f"Account {target.number} ({printable(target.email)}) is already active",
     }.get(reason) or _NO_SWITCH_MESSAGES[reason]
 
 
@@ -383,4 +384,4 @@ def _warn_if_whoami_disagrees(cli, env: Mapping[str, str], target: Account, warn
     """DD-6: the informative check after the switch; a mismatch warns and never rolls back."""
     seen = _whoami_or_unknown(cli, env, warnings)
     if seen.email and seen.email.lower() != target.email.lower():
-        warnings.append(f"kiro-cli whoami reports {seen.email} but account {target.number} is {target.email}")
+        warnings.append(f"kiro-cli whoami reports {printable(seen.email)} but account {target.number} is {printable(target.email)}")

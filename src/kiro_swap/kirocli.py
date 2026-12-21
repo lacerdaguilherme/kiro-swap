@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Iterator, Mapping
 
 from .exceptions import KiroCliError
+from .textsafe import is_clean
 
 CLI_NAME = "kiro-cli"
 ENV_OVERRIDE = "KSWAP_KIRO_CLI"
@@ -152,7 +153,9 @@ class WhoAmI:
 
 
 def _text_or_none(value: object) -> str | None:
-    return value if isinstance(value, str) else None
+    """The text, or None when it is not text or holds a control character (an e-mail with a newline or
+    an ESC is not a usable proof: the caller sees "not verifiable")."""
+    return value if isinstance(value, str) and is_clean(value) else None
 
 
 def whoami(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> WhoAmI:

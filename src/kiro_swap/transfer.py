@@ -24,6 +24,7 @@ from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
 from .store import Roster, Store, UnclaimedStash
+from .textsafe import is_clean
 from .usage import parse_timestamp
 
 FORMAT_VERSION = 1
@@ -162,6 +163,8 @@ def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
         return None
     if not isinstance(value, str) or (not nullable and not value.strip()):
         raise ValidationError(f"field {key!r} must be {'text or null' if nullable else 'non-empty text'}")
+    if not is_clean(value):
+        raise ValidationError(f"field {key!r} must not contain control characters")
     return value
 
 
