@@ -106,7 +106,8 @@ commands:
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
-  export PATH | import PATH  move accounts between machines ('-' = stdout needs --print-secrets)
+  export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;
+                             import reads a file only; --force overwrites, keeping a copy in unclaimed)
   unclaimed [--purge ID]     logins no account owned when they were replaced
   purge                      remove everything kswap stores (the kiro-cli login stays)
   upgrade (update)           upgrade kiro-swap with the tool that installed it
@@ -490,7 +491,8 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    summary = transfer.export_accounts(_store(), args.operands[0], print_secrets=args.print_secrets, account=args.account)
+    summary = transfer.export_accounts(_store(), args.operands[0], print_secrets=args.print_secrets, account=args.account,
+                                       kiro_db=paths.kiro_db())
     if summary.warning:
         _warn(summary.warning)
     if summary.path is not None:  # on stdout the export itself is the output
@@ -500,7 +502,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
-        _warn("--force overwrites the slot of an account that already exists; its old contents have no backup")
+        _warn("--force overwrites the slot of an account that already exists; the login it replaces is kept under `kswap unclaimed`")
     summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force)
     _out(f"Imported: added {list(summary.added)}, updated {list(summary.updated)}, skipped {list(summary.skipped)}")
     return EXIT_OK

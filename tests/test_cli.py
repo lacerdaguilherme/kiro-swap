@@ -20,7 +20,8 @@ from helpers_cli import (
     usage_with_remaining,
 )
 from helpers_data import bundle, entry, fake_tool, tool_calls, write_bundle
-from helpers_db import sample_rows
+from helpers_db import make_db, sample_rows
+from helpers_switch import rows_for
 
 from kiro_swap import __version__, cli, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
@@ -566,7 +567,7 @@ def test_st_006_ac_1_export_to_stdout_needs_print_secrets_and_keeps_stdout_pure(
     assert "plain text" in allowed.err and "plain text" not in allowed.out
 
 
-def test_st_006_ac_1_import_force_overwrites_the_slot_and_warns_on_stderr_that_the_old_one_has_no_backup(tmp_path, monkeypatch, capsys):
+def test_st_006_ac_1_import_force_overwrites_the_slot_keeps_a_copy_and_says_so_on_stderr(tmp_path, monkeypatch, capsys):
     w = cli_world(tmp_path, monkeypatch)
     src = tmp_path / "bundle.json"
     assert run(capsys, "export", str(src)).code == 0
@@ -579,10 +580,33 @@ def test_st_006_ac_1_import_force_overwrites_the_slot_and_warns_on_stderr_that_t
     assert "FAKE-REPLACED" not in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
     forced = run(capsys, "import", str(src), "--force")
 
-    assert plain.code == 0 and "skipped [1, 2, 3]" in plain.out and "no backup" not in plain.err
+    assert plain.code == 0 and "skipped [1, 2, 3]" in plain.out and "unclaimed" not in plain.err
     assert forced.code == 0 and "updated [1, 2, 3]" in forced.out
-    assert "no backup" in forced.err and "no backup" not in forced.out
+    assert "kswap unclaimed" in forced.err and "kswap unclaimed" not in forced.out
+    assert len(w.store.list_unclaimed()) == 1  # the login the forced import replaced
     assert "FAKE-REPLACED" in w.store.read_slot(w.store.load().accounts[1]).auth_kv[token_key]
+
+
+def test_st_006_ac_1_export_of_the_active_account_carries_the_token_kiro_cli_holds_now(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+    fresher = rows_for("a", expires_at="2031-06-06T00:00:00Z")  # kiro-cli renewed the live token after the slot was saved
+    w.db.unlink()
+    make_db(w.db, fresher)
+
+    got = run(capsys, "export", "-", "--print-secrets")
+
+    exported = {a["number"]: a["rows"]["auth_kv"] for a in json.loads(got.out)["accounts"]}
+    assert exported[1] == dict(fresher.auth_kv)
+    assert exported[2] == dict(w.store.read_slot(w.store.load().accounts[2]).auth_kv)
+
+
+def test_st_006_ac_1_help_does_not_promise_stdin_import_or_export_full(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+
+    text = run(capsys, "help").out
+
+    assert "import reads a file only" in text and "--full" not in text
+    assert run(capsys, "import", "-").code == 1 and run(capsys, "export", "x", "--full").code == 2
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):

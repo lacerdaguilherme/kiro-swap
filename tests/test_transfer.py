@@ -328,3 +328,156 @@ def test_st_007_ac_2_import_gives_up_when_another_kswap_holds_the_lock_and_write
         with pytest.raises(LockTimeout):
             transfer.import_accounts(empty, path)
     assert _slot_files(empty) == []
+
+
+# --- export of the active account carries the login kiro-cli holds now -------------------
+
+
+def _live_db(tmp_path, rows):
+    from helpers_db import make_db
+
+    return make_db(tmp_path / "live.sqlite3", rows)
+
+
+def _exported_rows(st, tmp_path, kiro_db, *, account=None):
+    out = tmp_path / "x.json"
+    transfer.export_accounts(st, out, account=account, kiro_db=kiro_db)
+    return {a["number"]: a["rows"] for a in json.loads(out.read_text())["accounts"]}
+
+
+def test_st_007_ac_2_export_of_the_active_account_uses_the_fresher_live_login(st, tmp_path):
+    fresher = make_rows("client-1", expires_at="2031-06-06T00:00:00Z")
+    got = _exported_rows(st, tmp_path, _live_db(tmp_path, fresher))
+    assert got[1] == fresher.to_dict()
+    assert got[2] == st.read_slot(st.load().accounts[2]).to_dict()  # not the active one: its slot
+
+
+def test_st_007_ac_2_export_takes_the_live_login_when_it_expires_exactly_as_the_slot(st, tmp_path):
+    live = make_rows("client-1")
+    live = live.__class__(auth_kv=live.auth_kv, state={**live.state, "auth.idc.region": "eu-west-1"})
+    assert _exported_rows(st, tmp_path, _live_db(tmp_path, live))[1] == live.to_dict()
+
+
+@pytest.mark.parametrize("live", [
+    make_rows("client-1", expires_at="2020-01-01T00:00:00Z"),   # older than the slot
+    make_rows("client-9", expires_at="2031-06-06T00:00:00Z"),   # another registration (not this account)
+    make_rows("client-1", expires_at="not a date"),             # unreadable expiry
+], ids=["older", "other account", "unreadable expiry"])
+def test_st_007_ac_2_export_keeps_the_slot_when_the_live_login_is_older_or_not_this_account(st, tmp_path, live):
+    got = _exported_rows(st, tmp_path, _live_db(tmp_path, live))
+    assert got[1] == st.read_slot(st.load().accounts[1]).to_dict()
+
+
+def test_st_007_ac_2_export_falls_back_to_the_slot_when_the_database_is_missing_or_not_a_database(st, tmp_path):
+    slot = st.read_slot(st.load().accounts[1]).to_dict()
+    missing = tmp_path / "nope.sqlite3"
+    assert _exported_rows(st, tmp_path, missing)[1] == slot
+    assert not missing.exists()  # reading never creates the database
+    junk = tmp_path / "junk.sqlite3"
+    junk.write_bytes(b"this is not sqlite" * 50)
+    assert _exported_rows(st, tmp_path, junk)[1] == slot
+
+
+def test_st_007_ac_2_export_never_writes_to_the_kiro_database(st, tmp_path):
+    db = _live_db(tmp_path, make_rows("client-1", expires_at="2031-06-06T00:00:00Z"))
+    before = db.read_bytes()
+    _exported_rows(st, tmp_path, db)
+    assert db.read_bytes() == before and sorted(p.name for p in tmp_path.glob("live*")) == ["live.sqlite3"]
+
+
+def test_st_007_ac_2_export_without_a_roster_active_account_reads_only_slots(st, tmp_path):
+    from dataclasses import replace
+
+    st.save(replace(st.load(), active=None))
+    fresher = make_rows("client-1", expires_at="2031-06-06T00:00:00Z")
+    got = _exported_rows(st, tmp_path, _live_db(tmp_path, fresher))
+    assert got[1] == st.read_slot(st.load().accounts[1]).to_dict()
+
+
+# --- import: what it reads and how much ---------------------------------------------------
+
+
+def test_st_007_ac_2_import_refuses_a_file_that_is_not_regular_without_reading_it(empty):
+    for special in ("/dev/zero", "/dev/null"):
+        with pytest.raises(ValidationError, match="not a regular file"):
+            transfer.import_accounts(empty, Path(special))
+
+
+def test_st_007_ac_2_import_refuses_a_fifo_without_waiting_for_a_writer(empty, tmp_path):
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    with pytest.raises(ValidationError, match="not a regular file"):
+        transfer.import_accounts(empty, fifo)
+
+
+def test_st_007_ac_2_import_refuses_a_file_over_the_size_cap_and_reads_no_more_than_the_cap(empty, tmp_path, monkeypatch):
+    monkeypatch.setattr(transfer, "MAX_IMPORT_BYTES", 100)
+    big = tmp_path / "big.json"
+    big.write_text(" " * 101 + json.dumps(bundle(entry(1))))
+    with pytest.raises(ValidationError, match="larger than"):
+        transfer.import_accounts(empty, big)
+    fits = write_bundle(tmp_path / "fits.json", bundle(entry(1)))
+    monkeypatch.setattr(transfer, "MAX_IMPORT_BYTES", fits.stat().st_size)
+    assert transfer.import_accounts(empty, fits).added == (1,)  # exactly at the cap is allowed
+
+
+def test_st_007_ac_2_import_of_a_directory_or_missing_file_or_binary_is_a_validation_error(empty, tmp_path):
+    binary = tmp_path / "b.json"
+    binary.write_bytes(b"\xff\xfe\x00")
+    for target in (tmp_path, tmp_path / "missing.json", binary):
+        with pytest.raises(ValidationError):
+            transfer.import_accounts(empty, target)
+    with pytest.raises(ValidationError, match="not valid JSON"):
+        transfer.import_accounts(empty, write_bundle(tmp_path / "j.json", "{nope"))
+
+
+# --- import --force keeps a copy of what it replaces ----------------------------------------
+
+
+def test_st_007_ac_2_force_import_keeps_a_copy_of_the_login_it_overwrites(st, tmp_path):
+    old = st.read_slot(st.load().accounts[1])
+    src = write_bundle(tmp_path / "f.json", bundle(entry(1, client="new-1")))
+    transfer.import_accounts(st, src, force=True)
+    kept = [json.loads(p.read_text())["rows"] for p in (st.root / "unclaimed").glob("*.json")]
+    assert len(kept) == 1
+    assert kept[0]["auth_kv"] == dict(old.auth_kv)
+    assert st.read_slot(st.load().accounts[1]).fingerprint == make_rows("new-1").fingerprint
+
+
+def test_st_007_ac_2_force_import_of_the_same_login_adds_no_copy_and_a_broken_slot_does_not_stop_it(st, tmp_path):
+    same = write_bundle(tmp_path / "same.json", bundle(entry(1)))
+    assert transfer.import_accounts(st, same, force=True).updated == (1,)
+    assert st.list_unclaimed() == []
+    (st.root / "credentials" / "00000002.json").unlink()  # account 2's slot is gone: the import repairs it
+    fix = write_bundle(tmp_path / "fix.json", bundle(entry(2)))
+    assert transfer.import_accounts(st, fix, force=True).updated == (2,)
+    assert st.list_unclaimed() == [] and st.read_slot(st.load().accounts[2]) == make_rows("client-2")
+
+
+def test_st_007_ac_2_a_crash_between_forced_slot_writes_loses_no_login_and_the_same_import_repairs_it(st, tmp_path, monkeypatch):
+    old = {n: st.read_slot(a) for n, a in st.load().accounts.items()}
+    src = write_bundle(tmp_path / "f.json", bundle(entry(1, client="new-1"), entry(2, client="new-2")))
+    real, calls = Store.write_slot, []
+
+    def flaky(self, slot_id, rows):
+        calls.append(slot_id)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return real(self, slot_id, rows)
+
+    monkeypatch.setattr(Store, "write_slot", flaky)
+    with pytest.raises(OSError):
+        transfer.import_accounts(st, src, force=True)
+    monkeypatch.setattr(Store, "write_slot", real)
+    kept = [json.loads(p.read_text())["rows"]["auth_kv"] for p in (st.root / "unclaimed").glob("*.json")]
+    assert sorted(k["kirocli:odic:token"] for k in kept) == sorted(r.auth_kv["kirocli:odic:token"] for r in old.values())
+    with pytest.raises(StoreError, match="fingerprint"):  # the documented half-way state
+        st.read_slot(st.load().accounts[1])
+    transfer.import_accounts(st, src, force=True)
+    for acct in st.load().accounts.values():
+        st.read_slot(acct)
+
+
+def test_st_007_ac_2_the_repr_of_an_incoming_account_holds_no_token(tmp_path):
+    items = transfer._read_file(write_bundle(tmp_path / "f.json", bundle(entry(1))))
+    assert "FAKE-ACCESS" not in repr(items) and "FAKE-REFRESH" not in repr(items)

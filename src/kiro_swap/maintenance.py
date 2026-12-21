@@ -88,11 +88,18 @@ def purge_all(
         )
         if not confirm(message):
             return PurgeSummary((), declined=True)
+    removed: list[str] = []
+    failed: list[str] = []
     with FileLock(paths.lock_file()):
-        removed = []
         for target in _present(store.root):  # again under the lock: another kswap may have changed it
-            _remove(target)
-            removed.append(target.name)
+            try:
+                _remove(target)
+            except OSError as exc:  # keep going: the roster is probably gone already, say what is left
+                failed.append(f"{target.name} ({exc.strerror or type(exc).__name__})")
+            else:
+                removed.append(target.name)
+    if failed:
+        raise ValidationError(f"purge was partial; removed: {', '.join(removed) or 'nothing'}; could not remove: {', '.join(failed)}")
     return PurgeSummary(tuple(removed))
 
 
