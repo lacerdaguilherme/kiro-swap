@@ -12,7 +12,10 @@ from pathlib import Path
 
 
 def _xdg_data_home() -> Path:
-    """$XDG_DATA_HOME when set to an absolute path (the XDG rule), else ~/.local/share."""
+    """$XDG_DATA_HOME when set to an absolute path (the XDG spec), else ~/.local/share.
+
+    That kiro-cli also ignores a relative value is [A MEDIR]; the measured case is an absolute one.
+    """
     raw = os.environ.get("XDG_DATA_HOME", "")
     if raw and os.path.isabs(raw):
         return Path(raw)
@@ -23,7 +26,7 @@ def data_root() -> Path:
     """kswap's own directory: $KSWAP_HOME, else <xdg data>/kiro-swap."""
     raw = os.environ.get("KSWAP_HOME", "")
     if raw:
-        return Path(raw).expanduser()
+        return Path(raw).expanduser().absolute()  # a relative root would follow the cwd
     return _xdg_data_home() / "kiro-swap"
 
 
@@ -33,10 +36,6 @@ def kiro_data_dir() -> Path:
 
 def kiro_db() -> Path:
     return kiro_data_dir() / "data.sqlite3"
-
-
-def kiro_refresh_lock() -> Path:
-    return kiro_data_dir() / ".refresh.lock"
 
 
 def sequence_file() -> Path:

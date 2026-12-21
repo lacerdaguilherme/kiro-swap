@@ -47,7 +47,6 @@ def test_st_001_ac_1_kiro_data_dir_and_files_follow_xdg(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     assert paths.kiro_data_dir() == tmp_path / "kiro-cli"
     assert paths.kiro_db() == tmp_path / "kiro-cli" / "data.sqlite3"
-    assert paths.kiro_refresh_lock() == tmp_path / "kiro-cli" / ".refresh.lock"
 
 
 def test_st_001_ac_1_kiro_data_dir_defaults_under_home(monkeypatch, tmp_path):
@@ -69,3 +68,14 @@ def test_st_001_ac_1_kswap_layout_lives_under_data_root(monkeypatch, tmp_path):
     }
     for fn, name in expected.items():
         assert fn() == Path(tmp_path) / name, fn.__name__
+
+
+def test_st_001_ac_1_relative_kswap_home_is_made_absolute(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KSWAP_HOME", "rel/dir")
+    assert paths.data_root() == tmp_path / "rel" / "dir"
+    assert paths.credentials_dir().is_absolute()
+
+
+def test_st_001_ac_1_kiro_refresh_lock_is_not_part_of_the_api():
+    assert not hasattr(paths, "kiro_refresh_lock")

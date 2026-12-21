@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from .exceptions import DbError, SwitchVerifyError, SymlinkedDatabase, UnknownAuthKey, ValidationError
+from .fsutil import ensure_dir
 from .models import (
     AUTH_KV_ACCOUNT_KEYS,
     AUTH_KV_MACHINE_KEYS,
@@ -70,21 +71,23 @@ def _text(key: str, value: object) -> str | None:
 
 
 def _read_rows(conn: sqlite3.Connection) -> AccountRows:
-    auth_kv: dict[str, str] = {}
-    for key, value in conn.execute("SELECT key, value FROM auth_kv WHERE substr(key, 1, ?) = ?", (len(AUTH_KV_PREFIX), AUTH_KV_PREFIX)):
-        if key in AUTH_KV_MACHINE_KEYS:
-            continue
-        if key not in AUTH_KV_ACCOUNT_KEYS:
-            raise UnknownAuthKey(f"unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know")
-        text = _text(key, value)
-        if text is not None:
-            auth_kv[key] = text
+    """Both tables in ONE statement, so a login that kiro-cli commits meanwhile is seen whole or not at all."""
     marks = ",".join("?" * len(STATE_ACCOUNT_KEYS))
-    state = {}
-    for key, value in conn.execute(f"SELECT key, value FROM state WHERE key IN ({marks})", STATE_ACCOUNT_KEYS):
+    query = (
+        "SELECT 'auth_kv', key, value FROM auth_kv WHERE substr(key, 1, ?) = ? "
+        f"UNION ALL SELECT 'state', key, value FROM state WHERE key IN ({marks})"
+    )
+    auth_kv: dict[str, str] = {}
+    state: dict[str, str] = {}
+    for table, key, value in conn.execute(query, (len(AUTH_KV_PREFIX), AUTH_KV_PREFIX, *STATE_ACCOUNT_KEYS)):
+        if table == "auth_kv":
+            if key in AUTH_KV_MACHINE_KEYS:
+                continue
+            if key not in AUTH_KV_ACCOUNT_KEYS:
+                raise UnknownAuthKey(f"unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know")
         text = _text(key, value)
         if text is not None:
-            state[key] = text
+            (auth_kv if table == "auth_kv" else state)[key] = text
     rows = AccountRows(auth_kv=auth_kv, state=state)
     rows.token_type  # raises MixedTokenTypes when more than one type is present
     return rows
@@ -169,7 +172,11 @@ def _connect_rw(db: Path) -> sqlite3.Connection:
 
 
 def _replace_rows(conn: sqlite3.Connection, rows: AccountRows) -> None:
-    """Delete every account row (all token types, registration, account state), insert `rows` as TEXT."""
+    """Delete every account row (all token types, registration, account state), insert `rows` as TEXT.
+
+    A BLOB-declared state value is read as text and written back as TEXT; kiro-cli 3.13.0 stores
+    TEXT there (KA 1.1, typeof=text). Whether another version stores BLOB is [A MEDIR].
+    """
     auth_marks = ",".join("?" * len(AUTH_KV_ACCOUNT_KEYS))
     state_marks = ",".join("?" * len(STATE_ACCOUNT_KEYS))
     conn.execute(f"DELETE FROM auth_kv WHERE key IN ({auth_marks})", AUTH_KV_ACCOUNT_KEYS)
@@ -209,7 +216,7 @@ def _swap(
     try:
         before = _read_rows(conn)
         new = decide(before)
-        if new is None:
+        if new is None or new == before:  # nothing to write: no backup, no DELETE/INSERT, no new mtime
             _commit(conn, db, opened)
             return SwapResult(False, before, before, None)
         validate_rows(new)
@@ -298,9 +305,9 @@ def _backup(db: Path, backup_dir: Path, keep: int) -> Path:
     never finishes (SQLite answers BUSY to itself and Python retries forever).
     """
     try:
-        os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+        ensure_dir(backup_dir)  # 0700, parents included; an existing loose directory is tightened
         path = _create_private_file(backup_dir)
-    except OSError as exc:
+    except (OSError, ValidationError) as exc:
         raise DbError(f"cannot create the backup in {backup_dir}: {exc}") from exc
     try:
         source = sqlite3.connect(_ro_uri(db), uri=True)

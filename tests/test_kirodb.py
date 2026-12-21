@@ -577,3 +577,143 @@ def test_st_002_ac_6_swap_does_not_create_a_missing_database(tmp_path: Path) -> 
         kirodb.swap_account_rows(missing, lambda _rows: sample_rows("b"))
 
     assert not missing.exists()
+
+
+# --- review fixes (fix-core) -------------------------------------------------------------------
+
+
+def _write_account(db: Path, rows: AccountRows) -> None:
+    """What kiro-cli does on a login: replace the account rows of both tables in one commit."""
+    c = sqlite3.connect(db)
+    c.execute("DELETE FROM auth_kv WHERE key LIKE 'kirocli:odic%'")
+    c.execute("DELETE FROM state WHERE key LIKE 'auth.idc.%' OR key LIKE 'api.%'")
+    c.executemany("INSERT INTO auth_kv VALUES (?, ?)", rows.auth_kv.items())
+    c.executemany("INSERT INTO state VALUES (?, ?)", rows.state.items())
+    c.commit()
+    c.close()
+
+
+def test_st_002_ac_1_read_account_rows_is_one_consistent_snapshot(db: Path, monkeypatch) -> None:
+    """kiro-cli logs in as b while the reader is between building its queries: never half a and half b."""
+    fired: list[int] = []
+
+    class Keys(tuple):
+        def __len__(self) -> int:  # called by _read_rows while it prepares the state query
+            if not fired:
+                fired.append(1)
+                _write_account(db, sample_rows("b"))
+            return tuple.__len__(self)
+
+    monkeypatch.setattr(kirodb, "STATE_ACCOUNT_KEYS", Keys(kirodb.STATE_ACCOUNT_KEYS))
+
+    got = kirodb.read_account_rows(db)
+
+    assert fired
+    assert got in (sample_rows("a"), sample_rows("b")), "torn read: auth_kv of one account with state of another"
+
+
+def test_st_002_ac_1_a_login_between_the_two_tables_is_never_seen_half_way(db: Path, monkeypatch) -> None:
+    """Same race, injected where it hurts: after the auth_kv rows were fetched, before the state rows."""
+    real_connect = sqlite3.connect
+    seen: list[str] = []
+
+    class Spy(sqlite3.Connection):
+        def execute(self, sql, *args):  # type: ignore[override]
+            seen.append(sql)
+            if len(seen) == 2:  # a second statement means the tables are read separately
+                _write_account(db, sample_rows("b"))
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real_connect(*a, **{**k, "factory": Spy}))
+
+    got = kirodb.read_account_rows(db)
+
+    assert got == sample_rows("a")  # one statement, one snapshot: nothing could slip in between
+    assert len(seen) == 1
+
+
+def test_st_002_ac_4_repr_of_swap_result_and_holders_never_shows_a_login(db: Path) -> None:
+    rows = AccountRows(
+        auth_kv={TOKEN_KEYS["odic"]: '{"access_token": "SECRET-MARK-1"}'},
+        state={"auth.idc.start-url": json.dumps("https://SECRET-MARK-2.example.invalid/")},
+    )
+    result = kirodb.SwapResult(True, rows, rows, None)
+    for obj in (result, [result], {"r": result}, f"{result}", repr(rows), str(rows)):
+        assert "MARK" not in repr(obj) and "MARK" not in str(obj)
+    real = kirodb.swap_account_rows(db, lambda _r: sample_rows("b"))
+    assert "FAKE" not in repr(real) and "FAKE" not in str(real)
+
+
+def test_st_002_ac_4_snapshot_survives_a_decide_that_mutates_its_argument(db: Path) -> None:
+    """The in-memory rollback snapshot is the very object decide receives: it must not be mutable."""
+    c = sqlite3.connect(db)
+    c.execute(
+        "CREATE TRIGGER mangle AFTER INSERT ON auth_kv WHEN NEW.value LIKE '%FAKE-ACCESS-b%' "
+        "BEGIN UPDATE auth_kv SET value = '{\"m\": true}' WHERE key = NEW.key; END"
+    )
+    c.commit()
+    c.close()
+
+    def decide(rows: AccountRows) -> AccountRows:
+        rows.auth_kv.clear()  # type: ignore[attr-defined]
+        return sample_rows("b")
+
+    with pytest.raises(AttributeError):
+        kirodb.swap_account_rows(db, decide)
+
+    assert kirodb.read_account_rows(db) == sample_rows("a")
+
+
+def test_st_002_ac_5_backup_parent_dirs_are_private(tmp_path: Path, db: Path) -> None:
+    old = os.umask(0o022)
+    try:
+        backup_dir = tmp_path / "newroot" / "backups"
+        kirodb.swap_account_rows(db, lambda _r: sample_rows("b"), backup_dir=backup_dir)
+    finally:
+        os.umask(old)
+
+    assert (os.stat(backup_dir).st_mode & 0o777) == 0o700
+    assert (os.stat(backup_dir.parent).st_mode & 0o777) == 0o700
+
+
+def test_st_002_ac_5_an_existing_loose_backup_dir_is_tightened(tmp_path: Path, db: Path) -> None:
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    os.chmod(backup_dir, 0o755)
+
+    kirodb.swap_account_rows(db, lambda _r: sample_rows("b"), backup_dir=backup_dir)
+
+    assert (os.stat(backup_dir).st_mode & 0o777) == 0o700
+
+
+def test_st_002_ac_5_a_dangling_symlink_as_backup_dir_is_a_db_error_and_the_swap_is_untouched(tmp_path: Path, db: Path) -> None:
+    link = tmp_path / "bk"
+    link.symlink_to(tmp_path / "nowhere")
+    before = sha(db)
+
+    with pytest.raises(DbError):
+        kirodb.swap_account_rows(db, lambda _r: sample_rows("b"), backup_dir=link)
+
+    assert sha(db) == before and not (tmp_path / "nowhere").exists()
+
+
+def test_st_002_ac_3_a_swap_that_changes_nothing_makes_no_backup_and_does_not_write(db: Path, tmp_path: Path) -> None:
+    bdir = tmp_path / "b"
+    before = sha(db)
+
+    result = kirodb.swap_account_rows(db, lambda r: AccountRows(dict(r.auth_kv), dict(r.state)), backup_dir=bdir)
+
+    assert not result.changed and result.backup is None
+    assert not bdir.exists()
+    assert sha(db) == before
+
+
+def test_st_002_ac_3_a_noop_swap_still_refuses_a_database_replaced_by_a_symlink(db: Path, tmp_path: Path) -> None:
+    def decide(rows: AccountRows) -> AccountRows:
+        real = tmp_path / "real.sqlite3"
+        os.replace(db, real)
+        os.symlink(real, db)
+        return rows
+
+    with pytest.raises(SymlinkedDatabase):
+        kirodb.swap_account_rows(db, decide)
