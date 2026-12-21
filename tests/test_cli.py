@@ -66,6 +66,19 @@ def test_st_006_ac_1_legacy_spellings_translate_to_the_subcommand_form(legacy, c
     assert cli.translate(legacy) == canonical
 
 
+@pytest.mark.parametrize("argv", [["--switch-to"], ["--switch-to", "--force"], ["--remove-account"], ["--export"]])
+def test_st_006_ac_1_a_legacy_flag_that_needs_a_value_without_one_is_a_usage_error(tmp_path, monkeypatch, capsys, argv):
+    cli_world(tmp_path, monkeypatch)
+
+    got = run(capsys, *argv)
+
+    assert got.code == 2 and f"{argv[0]} requires a value" in got.err
+
+
+def test_st_006_ac_1_a_legacy_optional_value_is_not_taken_from_a_flag():
+    assert cli.translate(["--login", "--alias", "x"]) == ["login", "--alias", "x"]
+
+
 def test_st_006_ac_1_legacy_list_and_ls_print_what_list_prints(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
     expected = run(capsys, "list")
@@ -449,7 +462,7 @@ def test_st_006_ac_1_config_unknown_key_is_exit_one(tmp_path, monkeypatch, capsy
 
 def test_st_006_ac_1_export_to_a_file_and_import_it_back(tmp_path, monkeypatch, capsys):
     w = cli_world(tmp_path, monkeypatch)
-    target = tmp_path / "out" / "bundle.json"
+    target = tmp_path / "bundle.json"
 
     exported = run(capsys, "export", str(target))
     assert exported.code == 0 and "3" in exported.out and str(target) in exported.out
@@ -913,6 +926,7 @@ def test_st_006_ac_4_help_names_no_phase_two_command(tmp_path, monkeypatch, caps
 
     text = run(capsys, "help").out
 
+    assert "switch" in text and "--strategy" in text
     for word in ("tokens", "desktop", "menubar", "add-token", "import-usage", "--sso", "--browser", "--model"):
         assert word not in text
 
@@ -947,7 +961,9 @@ def test_st_006_ac_4_debug_before_the_command_also_prints_the_traceback_of_a_ksw
 def test_st_006_ac_4_without_debug_a_kswap_error_has_no_traceback(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
-    assert "Traceback" not in run(capsys, "switch", "nobody").err
+    err = run(capsys, "switch", "nobody").err
+
+    assert "no account matches" in err and "Traceback" not in err
 
 
 def test_st_006_ac_4_warnings_go_to_stderr_and_data_to_stdout(tmp_path, monkeypatch, capsys):
