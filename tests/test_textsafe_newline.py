@@ -92,3 +92,18 @@ def test_kirocli_whoami_email_with_a_control_character_is_not_verifiable(tmp_pat
     who = kirocli.whoami(cli, base_env())
 
     assert who.email is None and who.region == "us-east-2"
+
+
+def test_accounts_remove_first_prompt_carries_no_newline_from_an_email(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    _forge(w.store, 2)
+    prompts: list[str] = []
+
+    def decline(prompt: str) -> bool:
+        prompts.append(prompt)
+        return False
+
+    with pytest.raises(accounts.Declined):
+        accounts.remove_account(w.store, "2", confirm=decline)
+
+    assert prompts and all("\n" not in p for p in prompts)
