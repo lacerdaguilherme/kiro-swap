@@ -98,7 +98,7 @@ def login_world(
     login: dict | None = None,
 ) -> World:
     """Accounts 1..n (active 1) with a real-looking live database, and a kiro-cli whose login yields `rows`."""
-    w = make_world(tmp_path, monkeypatch, tags=tags, active=1)
+    w = make_world(tmp_path, monkeypatch, tags=tags, active=1 if tags else None, live="first" if tags else None, whoami_tag="live" if tags else None)
     install_login_cli(w, rows, who_tag=who_tag, who_email=who_email, login=login)
     return w
 

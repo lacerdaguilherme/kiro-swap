@@ -152,7 +152,12 @@ def test_st_008_ac_1_login_of_a_known_account_updates_its_slot_and_keeps_its_set
     result = do_login(w)
 
     assert result.created is False
-    expected = replace(kept, fingerprint=relogin_rows("b").fingerprint, kiro_cli_version="3.13.0")
+    expected = replace(
+        kept,
+        fingerprint=relogin_rows("b").fingerprint,
+        kiro_cli_version="3.13.0",
+        profile_arn="arn:aws:codewhisperer:us-east-1:000000000000:profile/b",
+    )
     assert result.account == expected and w.store.load().accounts[2] == expected
     assert w.store.read_slot(expected) == relogin_rows("b")
     assert set(slot_bytes(w)) == slots_before and w.store.load().active == 1
@@ -500,3 +505,45 @@ def test_st_008_ac_4_the_result_json_has_the_schema_version_and_no_secret(tmp_pa
     for secret in ("FAKE-ACCESS", "FAKE-REFRESH", "client_secret", "fake-client", "access_token"):
         assert secret not in text
 
+
+
+@pytest.mark.parametrize("target, tag, rows", [(None, "n", sample_rows("n")), ("1", "a", relogin_rows("a"))])
+def test_st_008_ac_4_a_roster_that_cannot_be_written_leaves_no_new_slot_and_restores_the_old_one(
+    tmp_path, monkeypatch, target, tag, rows
+):
+    w = login_world(tmp_path, monkeypatch, rows, who_tag=tag)
+    roster_before = w.store.sequence_path.read_bytes()
+    slots_before = {a.id: w.store.read_slot(a) for a in w.store.load().accounts.values()}
+
+    def broken_save(roster):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(w.store, "save", broken_save)
+    with pytest.raises(OSError):
+        do_login(w, target)
+
+    assert w.store.sequence_path.read_bytes() == roster_before and scratch_files() == []
+    assert set(slot_bytes(w)) == {f"{slot_id}.json" for slot_id in slots_before}
+    assert {a.id: w.store.read_slot(a) for a in w.store.load().accounts.values()} == slots_before
+
+
+def test_st_008_ac_4_sweep_keeps_a_profile_with_a_nonsense_pid(tmp_path):
+    parent = tmp_path / "scratch"
+    parent.mkdir()
+    zero = _profile(parent, "kswap-login-zero", 0)
+    negative = _profile(parent, "kswap-login-negative", -5)
+
+    assert login.sweep_orphans(parent) == 0 and os.path.exists(zero) and os.path.exists(negative)
+
+
+def test_st_008_ac_4_a_profile_whose_pid_file_cannot_be_written_is_removed_at_once(tmp_path, monkeypatch):
+    parent = tmp_path / "scratch"
+
+    def refuse(*args, **kwargs):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(login.os, "open", refuse)
+    with pytest.raises(OSError):
+        login._new_profile(parent)
+
+    assert list(parent.iterdir()) == []
