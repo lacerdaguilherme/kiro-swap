@@ -588,9 +588,11 @@ def test_st_003_ac_7_whoami_runs_outside_the_file_lock_and_the_transaction(tmp_p
     record: list[bool] = []
     monkeypatch.setattr(switcher, "whoami", _spy_lock_free(w, record, switcher.whoami))
 
-    go(w, target="2")
+    result = go(w, target="2")
 
-    assert record == [True, True]  # before the switch and the informative one after it
+    assert result.switched is True
+    assert len(record) == 2  # before the switch and the informative one after it
+    assert all(record)  # the lock was free at both calls
 
 
 def test_st_003_ac_7_null_email_means_not_verifiable_and_the_switch_still_happens(tmp_path, monkeypatch):

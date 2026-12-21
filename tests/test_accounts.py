@@ -133,9 +133,11 @@ def test_st_004_ac_1_add_runs_whoami_outside_the_lock_and_the_transaction(tmp_pa
 
     monkeypatch.setattr(accounts, "whoami", spy)
 
-    add(w)
+    account = add(w)
 
-    assert seen == [True]
+    assert account.number == 1
+    assert len(seen) == 1
+    assert all(seen)  # the lock was free while whoami (network) ran
 
 
 # --- ST-004/AC-2: --slot, no live login, no network ------------------------------------------------
