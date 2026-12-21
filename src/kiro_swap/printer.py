@@ -11,6 +11,7 @@ from typing import Mapping, TextIO
 
 from .listing import SLOT_MISMATCH, AccountView, ListResult, StatusResult
 from .models import USAGE_STALE, USAGE_UNAVAILABLE, Usage
+from .textsafe import printable
 from .usage import age_seconds
 
 _HEADERS = ("", "#", "Account", "Plan", "Credits", "%", "Resets", "Notes")
@@ -69,13 +70,13 @@ def _notes(view: AccountView, now: datetime) -> str:
 
 def _label(view: AccountView) -> str:
     acct = view.account
-    return f"{acct.email} ({acct.alias})" if acct.alias else acct.email
+    return printable(f"{acct.email} ({acct.alias})" if acct.alias else acct.email)
 
 
 def _row(view: AccountView, now: datetime) -> list[str]:
     usage = view.usage
-    return ["*" if view.active else "", str(view.account.number), _label(view), usage.plan or _EMPTY,
-            _credits(usage), _percent(usage), usage.resets_on or _EMPTY, _notes(view, now)]
+    return ["*" if view.active else "", str(view.account.number), _label(view), printable(usage.plan or _EMPTY),
+            _credits(usage), _percent(usage), printable(usage.resets_on or _EMPTY), _notes(view, now)]
 
 
 def _paint(line: str, view: AccountView) -> str:
@@ -88,12 +89,12 @@ def _paint(line: str, view: AccountView) -> str:
 
 def _slot_warning(view: AccountView) -> str:
     n = view.account.number
-    return (f"Warning: account {n} ({view.account.email}): {SLOT_MISMATCH}: its saved login is missing or is not "
+    return (f"Warning: account {n} ({printable(view.account.email)}): {SLOT_MISMATCH}: its saved login is missing or is not "
             f"this account's; run `kswap login {n}` (or `kswap add` while it is the live login) to repair it")
 
 
 def _warnings(db_error: str | None, views: tuple[AccountView, ...]) -> list[str]:
-    lines = [f"Warning: kiro-cli database: {db_error}"] if db_error else []
+    lines = [f"Warning: kiro-cli database: {printable(db_error)}"] if db_error else []
     return lines + [_slot_warning(v) for v in views if v.slot_problem]
 
 
@@ -122,9 +123,9 @@ def _status_account(result: StatusResult, now: datetime) -> list[str]:
     if view.unverified:
         lines.append("Warning: unverified: this login has no fingerprint, so it is assumed to be the roster's active account")
     if result.plan:
-        lines.append(f"Plan: {result.plan}")
+        lines.append(f"Plan: {printable(result.plan)}")
     if usage.used is not None:
-        lines.append(f"Credits: {_credits(usage)} ({_percent(usage)}), resets {usage.resets_on or _EMPTY}")
+        lines.append(f"Credits: {_credits(usage)} ({_percent(usage)}), resets {printable(usage.resets_on or _EMPTY)}")
     else:
         lines.append(f"Credits: {_notes(view, now)}")
     return lines
@@ -140,15 +141,15 @@ def format_status(result: StatusResult, *, color: bool = False, now: datetime | 
     else:
         lines = ["Not logged in"]
     if result.email:
-        lines.append(f"kiro-cli whoami: {result.email}")
+        lines.append(f"kiro-cli whoami: {printable(result.email)}")
     lines.append(f"Managed accounts: {result.total_accounts}")
-    version = result.kiro_cli_version or "unknown"
+    version = printable(result.kiro_cli_version or "unknown")
     running = f"running (pids {', '.join(map(str, result.running_pids))})" if result.running_pids else "not running"
     lines.append(f"kiro-cli: {version}, {running}")
     if result.db_is_symlink:
         lines.append("Database: symlink (switching is refused)")
     if result.db_error:
-        lines.append(f"Database: {result.db_error}")
+        lines.append(f"Database: {printable(result.db_error)}")
     text = "\n".join(lines)
     if color and result.active is not None:
         return text.replace(lines[0], f"{_BOLD_GREEN}{lines[0]}{_RESET}", 1)

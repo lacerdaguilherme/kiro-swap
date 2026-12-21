@@ -22,6 +22,7 @@ from . import settings, switcher, transfer
 from .exceptions import KswapError, ValidationError
 from .locking import FileLock
 from .store import UNCLAIMED_CAP, Store
+from .textsafe import printable
 from .usage import UsageCache
 
 PROG = "kswap"
@@ -289,7 +290,7 @@ def _out(text: str) -> None:
 
 
 def _warn(message: str) -> None:
-    print(f"warning: {message}", file=sys.stderr)
+    print(f"warning: {printable(message, keep_newlines=True)}", file=sys.stderr)
 
 
 def _store() -> Store:
@@ -311,7 +312,7 @@ def _usage_cache() -> UsageCache:
 
 def _ask_user(prompt: str) -> bool:
     """A [y/N] question on stderr; end of input is a no."""
-    print(prompt, end=" ", file=sys.stderr, flush=True)
+    print(printable(prompt, keep_newlines=True), end=" ", file=sys.stderr, flush=True)
     return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
@@ -332,7 +333,7 @@ def _color() -> bool:
 
 
 def _label(account) -> str:
-    return f"account {account.number} ({account.email})"
+    return printable(f"account {account.number} ({account.email})")
 
 
 # --- handlers -------------------------------------------------------------------------------------------------
@@ -375,7 +376,7 @@ def _cmd_switch(args: argparse.Namespace) -> int:
                                 backups_keep=int(settings.get(None, "backups.keep").value))
     for message in result.warnings:
         _warn(message)
-    _json_or(args, result.to_dict, lambda: result.message)
+    _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
     return EXIT_OK
 
 
@@ -430,7 +431,7 @@ def _per_account(args: argparse.Namespace, field: str, setter: Callable, reset) 
     if not operands:
         for number in roster.sequence:
             account = roster.accounts[number]
-            _out(f"{number}  {getattr(account, field) if getattr(account, field) is not None else '-'}  {account.email}")
+            _out(printable(f"{number}  {getattr(account, field) if getattr(account, field) is not None else '-'}  {account.email}"))
         return EXIT_OK
     if args.unset:
         _out(f"Reset {field} of {_label(setter(store, operands[0], reset))}")
@@ -517,13 +518,13 @@ def _cmd_unclaimed(args: argparse.Namespace) -> int:
     store = _store()
     if args.purge_id is not None:
         maintenance.unclaimed_purge(store, args.purge_id)
-        _out(f"Removed unclaimed login {args.purge_id}")
+        _out(printable(f"Removed unclaimed login {args.purge_id}"))
         return EXIT_OK
     rows = maintenance.unclaimed_list(store)
     if not rows:
         _out("No unclaimed logins.")
     for row in rows:
-        _out(f"{row['id']}  {row.get('savedAt') or '-'}  {row.get('fingerprint') or '-'}  {','.join(row.get('tokenTypes', [])) or '-'}")
+        _out(printable(f"{row['id']}  {row.get('savedAt') or '-'}  {row.get('fingerprint') or '-'}  {','.join(row.get('tokenTypes', [])) or '-'}"))
     return EXIT_OK
 
 
@@ -585,7 +586,7 @@ def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> i
     if args is not None and args.json:
         _out(json_output.dumps(json_output.error_envelope(exc, message)))
     else:
-        print(f"{PROG}: error: {message}", file=sys.stderr)
+        print(f"{PROG}: error: {printable(message, keep_newlines=True)}", file=sys.stderr)
     return EXIT_ERROR
 
 
@@ -614,7 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate(args, translated)
         return _run(args)
     except UsageError as exc:
-        print(f"{PROG}: error: {exc}\nTry '{PROG} help'.", file=sys.stderr)
+        print(f"{PROG}: error: {printable(str(exc), keep_newlines=True)}\nTry '{PROG} help'.", file=sys.stderr)
         return EXIT_USAGE
     except accounts.Declined:
         _out("Cancelled")
