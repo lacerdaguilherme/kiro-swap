@@ -1,0 +1,317 @@
+"""Read and replace the account rows of kiro-cli's SQLite (kiro-cli 3.13.0, kiro-auth.md section 1).
+
+Only the rows in models.AUTH_KV_ACCOUNT_KEYS and models.STATE_ACCOUNT_KEYS are ever read or
+written. Machine rows (telemetry, history, conversations) are never touched, and the database
+file is never replaced or restored by copy: every undo is SQLite undoing its own transaction.
+No function here logs or returns a value in an error message; use AccountRows.redacted().
+"""
+
+from __future__ import annotations
+
+import contextlib
+import itertools
+import json
+import os
+import re
+import shlex
+import sqlite3
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .exceptions import DbError, SwitchVerifyError, SymlinkedDatabase, UnknownAuthKey, ValidationError
+from .models import (
+    AUTH_KV_ACCOUNT_KEYS,
+    AUTH_KV_MACHINE_KEYS,
+    AUTH_KV_PREFIX,
+    STATE_ACCOUNT_KEYS,
+    AccountRows,
+)
+
+_REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
+_START_URL_KEY = "auth.idc.start-url"
+_REGION_KEY = "auth.idc.region"
+_PROFILE_KEY = "api.codewhisperer.profile"
+_BACKUP_RE = re.compile(r"data-(\d{8}-\d{6})(?:-(\d+))?\.sqlite3")
+
+BUSY_TIMEOUT_S = 10.0  # how long BEGIN IMMEDIATE waits for another writer (kiro-cli, another kswap)
+BACKUP_FLOOR = 5  # backups are never pruned below this many
+
+
+@dataclass(frozen=True)
+class SwapResult:
+    changed: bool
+    before: AccountRows
+    after: AccountRows
+    backup: Path | None
+
+
+# --- reading -------------------------------------------------------------------
+
+
+def _ro_uri(db: Path) -> str:
+    return "file:" + urllib.parse.quote(str(db)) + "?mode=ro"
+
+
+def _text(key: str, value: object) -> str | None:
+    """state.value is declared BLOB, so a value may come back as bytes; NULL counts as absent."""
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8")
+        except UnicodeDecodeError:
+            raise DbError(f"row {key!r} is not valid UTF-8 text") from None
+    if isinstance(value, str):
+        return value
+    raise DbError(f"row {key!r} has an unexpected storage type ({type(value).__name__})")
+
+
+def _read_rows(conn: sqlite3.Connection) -> AccountRows:
+    auth_kv: dict[str, str] = {}
+    for key, value in conn.execute("SELECT key, value FROM auth_kv WHERE substr(key, 1, ?) = ?", (len(AUTH_KV_PREFIX), AUTH_KV_PREFIX)):
+        if key in AUTH_KV_MACHINE_KEYS:
+            continue
+        if key not in AUTH_KV_ACCOUNT_KEYS:
+            raise UnknownAuthKey(f"unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know")
+        text = _text(key, value)
+        if text is not None:
+            auth_kv[key] = text
+    marks = ",".join("?" * len(STATE_ACCOUNT_KEYS))
+    state = {}
+    for key, value in conn.execute(f"SELECT key, value FROM state WHERE key IN ({marks})", STATE_ACCOUNT_KEYS):
+        text = _text(key, value)
+        if text is not None:
+            state[key] = text
+    rows = AccountRows(auth_kv=auth_kv, state=state)
+    rows.token_type  # raises MixedTokenTypes when more than one type is present
+    return rows
+
+
+def read_account_rows(db: Path) -> AccountRows:
+    """Capture the account rows read-only; works when `db` is a symlink and never creates the file."""
+    try:
+        conn = sqlite3.connect(_ro_uri(db), uri=True)
+        try:
+            return _read_rows(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        raise DbError(f"cannot read the kiro-cli database {db}: {exc}") from exc
+
+
+# --- validation ----------------------------------------------------------------
+
+
+def _json_object(key: str, value: str) -> None:
+    try:
+        ok = isinstance(json.loads(value), dict)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValidationError(f"{key}: value must be a JSON object")
+
+
+def _unquote(value: str) -> str:
+    """kiro-cli stores some strings JSON-quoted ("us-east-2", length 11) and others bare."""
+    if value.startswith('"'):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return value
+        return parsed if isinstance(parsed, str) else value
+    return value
+
+
+def validate_rows(rows: AccountRows) -> None:
+    """Refuse anything that is not an account row, or whose value has the wrong shape."""
+    for key in rows.auth_kv:
+        if key not in AUTH_KV_ACCOUNT_KEYS:
+            raise ValidationError(f"auth_kv key {key!r} is not on the account allowlist")
+    for key in rows.state:
+        if key not in STATE_ACCOUNT_KEYS:
+            raise ValidationError(f"state key {key!r} is not on the account allowlist")
+    for key, value in rows.auth_kv.items():
+        _json_object(key, value)
+    if _START_URL_KEY in rows.state and not _unquote(rows.state[_START_URL_KEY]).startswith("https://"):
+        raise ValidationError(f"{_START_URL_KEY}: must start with https://")
+    if _REGION_KEY in rows.state and not _REGION_RE.fullmatch(_unquote(rows.state[_REGION_KEY])):
+        raise ValidationError(f"{_REGION_KEY}: not an AWS region name")
+    if _PROFILE_KEY in rows.state:
+        _json_object(_PROFILE_KEY, rows.state[_PROFILE_KEY])
+    rows.token_type  # raises MixedTokenTypes
+
+
+# --- symlink guard ---------------------------------------------------------------
+
+
+def check_writable(db: Path) -> None:
+    """Refuse a symlinked database with the exact command that turns it into a real file."""
+    if not os.path.islink(db):
+        return
+    target = os.path.realpath(db)
+    raise SymlinkedDatabase(
+        f"{db} is a symlink (to {target}); kswap never writes through a symlink.\n"
+        "Make it a real file first by copying the target over the link, then run this again:\n"
+        f"  cp --remove-destination {shlex.quote(target)} {shlex.quote(str(db))}"
+    )
+
+
+# --- writing ---------------------------------------------------------------------
+
+
+def _connect_rw(db: Path) -> sqlite3.Connection:
+    """Open for writing without ever creating the file; transactions are explicit."""
+    uri = "file:" + urllib.parse.quote(str(db)) + "?mode=rw"
+    return sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+
+
+def _replace_rows(conn: sqlite3.Connection, rows: AccountRows) -> None:
+    """Delete every account row (all token types, registration, account state), insert `rows` as TEXT."""
+    auth_marks = ",".join("?" * len(AUTH_KV_ACCOUNT_KEYS))
+    state_marks = ",".join("?" * len(STATE_ACCOUNT_KEYS))
+    conn.execute(f"DELETE FROM auth_kv WHERE key IN ({auth_marks})", AUTH_KV_ACCOUNT_KEYS)
+    conn.execute(f"DELETE FROM state WHERE key IN ({state_marks})", STATE_ACCOUNT_KEYS)
+    conn.executemany("INSERT INTO auth_kv (key, value) VALUES (?, ?)", list(rows.auth_kv.items()))
+    conn.executemany("INSERT INTO state (key, value) VALUES (?, ?)", list(rows.state.items()))
+
+
+def _commit(conn: sqlite3.Connection, db: Path, opened: str) -> None:
+    """Last guard before the COMMIT: the path must still be the regular file that was opened."""
+    if os.path.islink(db) or os.path.realpath(db) != opened:
+        raise SymlinkedDatabase(f"{db} changed (symlink or different target) while kswap was writing; nothing was committed")
+    conn.execute("COMMIT")
+
+
+def _restore_before(conn: sqlite3.Connection, db: Path, opened: str, before: AccountRows) -> None:
+    """The read-back did not match: write the in-memory snapshot back (account rows only), then fail.
+
+    If even that does not read back as `before`, the caller's ROLLBACK drops the whole transaction.
+    """
+    _replace_rows(conn, before)
+    if _read_rows(conn) == before:
+        _commit(conn, db, opened)
+        raise SwitchVerifyError("the database did not read back as the new login; the previous login was restored")
+    raise SwitchVerifyError("the database did not read back as the new login; the transaction was rolled back")
+
+
+def _swap(
+    conn: sqlite3.Connection,
+    db: Path,
+    opened: str,
+    decide: Callable[[AccountRows], AccountRows | None],
+    backup_dir: Path | None,
+    backups_keep: int,
+) -> SwapResult:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        before = _read_rows(conn)
+        new = decide(before)
+        if new is None:
+            _commit(conn, db, opened)
+            return SwapResult(False, before, before, None)
+        validate_rows(new)
+        backup = _backup(db, backup_dir, backups_keep) if backup_dir is not None else None
+        _replace_rows(conn, new)
+        after = _read_rows(conn)
+        if after != new:
+            _restore_before(conn, db, opened, before)
+        _commit(conn, db, opened)
+        return SwapResult(after != before, before, after, backup)
+    except BaseException:
+        if conn.in_transaction:
+            with contextlib.suppress(sqlite3.Error):
+                conn.execute("ROLLBACK")
+        raise
+
+
+def swap_account_rows(
+    db: Path,
+    decide: Callable[[AccountRows], AccountRows | None],
+    *,
+    backup_dir: Path | None = None,
+    backups_keep: int = 5,
+) -> SwapResult:
+    """Replace the account rows in one BEGIN IMMEDIATE transaction.
+
+    `decide` runs inside the transaction on the rows just read (so a refresh that finished before
+    the lock is seen) and returns the rows to write, or None to change nothing. Any failure leaves
+    the account rows as they were; the database file is never copied back or replaced.
+    """
+    check_writable(db)
+    opened = os.path.realpath(db)
+    try:
+        conn = _connect_rw(db)
+    except sqlite3.Error as exc:
+        raise DbError(f"cannot open the kiro-cli database {db} for writing: {exc}") from exc
+    try:
+        return _swap(conn, db, opened, decide, backup_dir, backups_keep)
+    except sqlite3.Error as exc:
+        raise DbError(f"kiro-cli database {db}: {exc}") from exc
+    finally:
+        conn.close()
+
+
+# --- disaster backup -----------------------------------------------------------------------
+
+
+def _timestamp() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+def _create_private_file(backup_dir: Path) -> Path:
+    """Create data-<stamp>[-N].sqlite3 with mode 0600 and never over an existing file."""
+    stamp = _timestamp()
+    for n in itertools.count():
+        path = backup_dir / (f"data-{stamp}.sqlite3" if n == 0 else f"data-{stamp}-{n}.sqlite3")
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return path
+    raise AssertionError("unreachable")
+
+
+def _backup_key(path: Path) -> tuple[str, int]:
+    match = _BACKUP_RE.fullmatch(path.name)
+    assert match is not None
+    return match.group(1), int(match.group(2) or 0)
+
+
+def _prune(backup_dir: Path, keep: int, protected: Path) -> None:
+    """Delete the oldest backups beyond max(keep, BACKUP_FLOOR); the file just made is never deleted."""
+    found = [p for p in backup_dir.iterdir() if _BACKUP_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
+    found.sort(key=_backup_key, reverse=True)
+    for path in found[max(keep, BACKUP_FLOOR) :]:
+        if path != protected:
+            path.unlink(missing_ok=True)
+
+
+def _backup(db: Path, backup_dir: Path, keep: int) -> Path:
+    """Whole-database copy through SQLite's backup API, into a 0600 file in a 0700 directory.
+
+    Runs inside the writer's BEGIN IMMEDIATE, so nothing changes while it copies. The source is a
+    separate read-only connection: Connection.backup on the connection that holds the write lock
+    never finishes (SQLite answers BUSY to itself and Python retries forever).
+    """
+    try:
+        os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+        path = _create_private_file(backup_dir)
+    except OSError as exc:
+        raise DbError(f"cannot create the backup in {backup_dir}: {exc}") from exc
+    try:
+        source = sqlite3.connect(_ro_uri(db), uri=True)
+        target = sqlite3.connect(path)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    _prune(backup_dir, keep, path)
+    return path
