@@ -315,8 +315,10 @@ def test_st_007_ac_2_import_reads_and_writes_the_roster_while_holding_the_lock(t
             super().save(roster)
 
     store = Watching(tmp_path / "root")
-    transfer.import_accounts(store, write_bundle(tmp_path / "in.json", bundle(entry(1))))
-    assert seen == [("load", True), ("save", True)]
+    summary = transfer.import_accounts(store, write_bundle(tmp_path / "in.json", bundle(entry(1))))
+    assert [op for op, _ in seen] == ["load", "save"]
+    assert all(held for _, held in seen)  # both the read and the write ran under the lock
+    assert len(summary.added) == 1
 
 
 def test_st_007_ac_2_import_gives_up_when_another_kswap_holds_the_lock_and_writes_nothing(empty, tmp_path, monkeypatch):
