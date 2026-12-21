@@ -154,3 +154,56 @@ def test_st_001_ac_1_read_json_rejects_invalid_json(tmp_path):
 def test_st_001_ac_1_read_json_missing_file_raises_oserror(tmp_path):
     with pytest.raises(FileNotFoundError):
         fsutil.read_json(tmp_path / "missing.json")
+
+
+def test_st_001_ac_2_read_json_invalid_utf8_is_a_validation_error(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(b'{"a": "\xff\xfe-SECRET-BYTES"}')
+    with pytest.raises(ValidationError, match="bad.json") as info:
+        fsutil.read_json(bad)
+    assert "SECRET" not in str(info.value) and "0xff" not in str(info.value)
+
+
+def test_st_001_ac_2_read_json_too_deeply_nested_is_a_validation_error(tmp_path):
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 100000)
+    with pytest.raises(ValidationError, match="deep.json"):
+        fsutil.read_json(deep)
+
+
+def test_st_001_ac_1_ensure_dir_refuses_a_dangling_symlink_leaf(tmp_path):
+    link = tmp_path / "creds"
+    link.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(ValidationError, match="not a directory"):
+        fsutil.ensure_dir(link)
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_st_001_ac_1_ensure_dir_refuses_a_file_in_the_way(tmp_path):
+    (tmp_path / "creds").write_text("x")
+    os.chmod(tmp_path / "creds", 0o644)
+    with pytest.raises(ValidationError, match="not a directory"):
+        fsutil.ensure_dir(tmp_path / "creds")
+    assert _mode(tmp_path / "creds") == 0o644  # never chmod a file
+
+
+def test_st_001_ac_1_ensure_dir_refuses_a_dangling_symlink_parent(tmp_path):
+    link = tmp_path / "root"
+    link.symlink_to(tmp_path / "nowhere")
+    with pytest.raises(ValidationError, match="not a directory"):
+        fsutil.ensure_dir(link / "credentials")
+
+
+def test_st_001_ac_1_atomic_write_fsyncs_the_file_and_its_directory(tmp_path, monkeypatch):
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(stat.S_ISDIR(os.fstat(fd).st_mode)), real(fd))[1])
+    fsutil.atomic_write_text(tmp_path / "f", "data")
+    assert sorted(synced) == [False, True]  # the temp file, then the directory entry
+
+
+def test_st_001_ac_1_atomic_write_follow_symlink_with_dangling_link_creates_the_target(tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "target")
+    fsutil.atomic_write_text(link, "new", follow_symlink=True)
+    assert link.is_symlink() and (tmp_path / "target").read_text() == "new"

@@ -23,9 +23,13 @@ def ensure_dir(path: Path) -> Path:
     for directory in reversed(missing):
         try:
             directory.mkdir(mode=DIR_MODE)
-        except FileExistsError:
+        except FileExistsError:  # a dangling symlink or a file looks "missing" to exists()
+            if not directory.is_dir():
+                raise ValidationError(f"{directory} exists but is not a directory") from None
             continue
         os.chmod(directory, DIR_MODE)  # mkdir's mode is masked by the umask
+    if not path.is_dir():
+        raise ValidationError(f"{path} exists but is not a directory")
     current = stat.S_IMODE(path.stat().st_mode)
     if current & 0o077:
         os.chmod(path, current & ~0o077)
@@ -71,9 +75,17 @@ def atomic_write_json(path: Path, obj: Any) -> None:
 
 
 def read_json(path: Path) -> Any:
-    """Parsed JSON; OSError for an unreadable file, ValidationError for bad JSON."""
-    text = Path(path).read_text(encoding="utf-8")
+    """Parsed JSON; OSError for an unreadable file, ValidationError for content that is not JSON.
+
+    The decode error is not chained or quoted: its message carries bytes of the file.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ValidationError(f"{path} is not valid UTF-8 text") from None
     try:
         return json.loads(text)
     except ValueError as exc:
         raise ValidationError(f"{path} is not valid JSON: {exc}") from exc
+    except RecursionError:  # absurdly nested input
+        raise ValidationError(f"{path} is not valid JSON: nested too deeply") from None
