@@ -101,15 +101,15 @@ def test_st_002_ac_1_read_never_creates_or_changes_the_file(tmp_path: Path) -> N
 
 
 def test_st_002_ac_2_validate_accepts_a_real_shaped_login() -> None:
-    kirodb.validate_rows(sample_rows("a"))
-    kirodb.validate_rows(sample_rows("b", ttype="social"))
-    kirodb.validate_rows(AccountRows())
+    assert kirodb.validate_rows(sample_rows("a")) is None
+    assert kirodb.validate_rows(sample_rows("b", ttype="social")) is None
+    assert kirodb.validate_rows(AccountRows()) is None
 
 
 @pytest.mark.parametrize("region", ['"us-east-2"', "us-east-2", '"eu-central-1"', "ap-southeast-2"])
 def test_st_002_ac_2_validate_accepts_region_with_or_without_json_quotes(region: str) -> None:
     rows = sample_rows("a")
-    kirodb.validate_rows(replace(rows, state={**rows.state, "auth.idc.region": region}))
+    assert kirodb.validate_rows(replace(rows, state={**rows.state, "auth.idc.region": region})) is None
 
 
 def _with_state(key: str, value: str) -> AccountRows:
@@ -166,7 +166,8 @@ def test_st_002_ac_2_swap_with_off_allowlist_key_writes_nothing(db: Path, tmp_pa
 
 
 def test_st_002_ac_6_check_writable_accepts_a_regular_file(db: Path) -> None:
-    kirodb.check_writable(db)
+    assert not db.is_symlink()
+    assert kirodb.check_writable(db) is None
 
 
 def test_st_002_ac_6_symlinked_db_is_read_ok_and_write_refused(tmp_path: Path) -> None:
