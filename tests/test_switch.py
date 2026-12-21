@@ -632,3 +632,56 @@ def test_st_003_ac_1_result_and_warnings_never_contain_token_values(tmp_path, mo
     text = json.dumps(go(w, target="2").to_dict())
 
     assert "FAKE-ACCESS" not in text and "FAKE-REFRESH" not in text and "client_secret" not in text
+
+
+# --- edge cases of the rules above -----------------------------------------------------------------
+
+
+def test_st_003_ac_2_a_live_token_without_a_readable_expires_at_is_not_saved(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    live = rows_for("a")
+    token = json.loads(live.auth_kv["kirocli:odic:token"])
+    del token["expires_at"]
+    kirodb.swap_account_rows(w.db, lambda cur: replace(live, auth_kv={**live.auth_kv, "kirocli:odic:token": json.dumps(token)}))
+    slot_before = slot_bytes(w, 1)
+
+    result = go(w, target="2")
+
+    assert slot_bytes(w, 1) == slot_before
+    assert any("expires_at" in warning for warning in result.warnings)
+
+
+def test_st_003_ac_2_a_failed_roster_update_after_a_write_back_puts_the_old_slot_back(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    relogin = replace(sample_rows("a-relogin"), state=dict(sample_rows("a").state))
+    kirodb.swap_account_rows(w.db, lambda cur: relogin)
+    db_before = {t: dump(w.db, t) for t in ("auth_kv", "state")}
+
+    def boom(roster):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(w.store, "save", boom)
+    with pytest.raises(OSError):
+        go(w, target="2")
+
+    assert w.store.read_slot(w.store.load().accounts[1]) == sample_rows("a")  # the old login, under the old fingerprint
+    assert {t: dump(w.db, t) for t in ("auth_kv", "state")} == db_before
+
+
+def test_st_003_ac_1_rotation_skips_an_account_whose_slot_file_is_missing(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    (w.root / "credentials" / f"{w.store.load().accounts[2].id}.json").unlink()
+
+    result = go(w)
+
+    assert result.to.number == 3
+    assert live_rows(w) == sample_rows("c")
+
+
+def test_st_003_ac_5_a_forced_switch_to_rows_already_in_place_reports_already_active(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+
+    result = go(w, target="1", force=True)
+
+    assert_noop(result, "already-active")
+    assert w.store.list_unclaimed() == []

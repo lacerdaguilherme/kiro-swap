@@ -572,3 +572,97 @@ def test_st_004_ac_4_swap_and_move_never_touch_the_kiro_database(tmp_path, monke
     accounts.move_account(w.store, "3", 8)
 
     assert w.db.read_bytes() == db_before
+
+
+# --- failures and edge cases ---------------------------------------------------------------------------
+
+
+def _failing_save(store, monkeypatch) -> None:
+    def boom(roster):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "save", boom)
+
+
+def test_st_004_ac_1_a_failed_roster_write_removes_the_new_slot_file(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=(), live=sample_rows("a"), active=None, whoami_tag="a")
+    _failing_save(w.store, monkeypatch)
+
+    with pytest.raises(OSError):
+        add(w)
+
+    assert slot_files(w) == []
+
+
+def test_st_004_ac_1_a_failed_roster_write_restores_the_updated_slot_file(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=("a", "b"))
+    set_live(w, rows_for("a", expires_at="2032-02-02T00:00:00Z"))
+    _failing_save(w.store, monkeypatch)
+
+    with pytest.raises(OSError):
+        add(w)
+
+    assert w.store.read_slot(w.store.load().accounts[1]) == sample_rows("a")
+
+
+def test_st_004_ac_2_moving_an_account_onto_another_slot_drops_its_old_number(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=("a", "b", "c"))
+    old_b = w.store.load().accounts[2]
+
+    acct = add(w, slot=2, confirm=lambda prompt: True)  # live login is account a, which sits in slot 1
+
+    roster = w.store.load()
+    assert acct.number == 2 and acct.email == "a@example.com"
+    assert set(roster.accounts) == {2, 3} and roster.sequence == (2, 3)
+    assert f"{old_b.id}.json" not in slot_files(w)
+
+
+def test_st_004_ac_1_a_profile_without_a_readable_arn_is_stored_as_none(tmp_path, monkeypatch):
+    live = sample_rows("a")
+    live = replace(live, state={**live.state, "api.codewhisperer.profile": "{}"})
+    w = make_world(tmp_path, monkeypatch, tags=(), live=live, active=None, whoami_tag="a")
+
+    assert add(w).profile_arn is None
+
+
+def test_st_004_ac_1_whoami_without_start_url_falls_back_to_the_stored_one(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=(), live=sample_rows("a"), active=None, whoami_tag="a")
+    from kiro_swap.kirocli import WhoAmI
+
+    monkeypatch.setattr(accounts, "whoami", lambda cli, env: WhoAmI("IamIdentityCenter", None, None, "a@example.com"))
+
+    acct = add(w)
+
+    assert (acct.start_url, acct.region) == ("https://a.example.invalid/start/#/", "us-east-2")
+
+
+def test_st_004_ac_3_remove_of_a_roster_entry_that_changed_while_asking_is_refused(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("x"), whoami_tag="x")
+
+    def confirm(prompt: str) -> bool:
+        accounts.set_priority(w.store, "2", 9)
+        return True
+
+    with pytest.raises(ConfigError, match="changed"):
+        accounts.remove_account(w.store, "2", confirm=confirm)
+
+    assert 2 in w.store.load().accounts
+
+
+def test_st_004_ac_3_without_a_database_the_account_is_not_the_live_login(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    w.db.unlink()
+
+    accounts.remove_account(w.store, "1", yes=True)
+
+    assert set(w.store.load().accounts) == {2, 3}
+
+
+def test_st_004_ac_3_an_account_without_fingerprint_counts_as_live_when_it_is_the_active_one(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("x"), whoami_tag="x")
+    roster = w.store.load()
+    w.store.save(replace(roster, accounts={**roster.accounts, 1: replace(roster.accounts[1], fingerprint=None)}))
+    w.store.write_slot(roster.accounts[1].id, sample_rows("a"))
+
+    with pytest.raises(ValidationError, match="live login"):
+        accounts.remove_account(w.store, "1", yes=True)
