@@ -1,0 +1,22 @@
+# local-only references and tool state
+OLD/
+.claude-flow/
+.swarm/
+.remember/
+.claude/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# secrets: never commit a stored login or a database copy
+*.sqlite3
+*.sqlite3-journal
+credentials/
