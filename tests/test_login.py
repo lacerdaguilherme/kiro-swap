@@ -449,7 +449,7 @@ def test_st_008_ac_4_sweep_removes_profiles_of_dead_processes_and_keeps_the_rest
     assert (parent / "kswap-login-nopid").exists() and (parent / "kswap-login-garbage").exists()
 
 
-def test_st_008_ac_4_sweep_never_follows_a_symlink(tmp_path):
+def test_st_008_ac_4_sweep_never_follows_a_symlink(tmp_path, monkeypatch):
     parent = tmp_path / "scratch"
     parent.mkdir()
     victim = tmp_path / "victim"
@@ -457,10 +457,12 @@ def test_st_008_ac_4_sweep_never_follows_a_symlink(tmp_path):
     (victim / ".pid").write_text(str(_dead_pid()))
     (victim / "keep.txt").write_text("precious")
     (parent / "kswap-login-link").symlink_to(victim, target_is_directory=True)
+    attempted = []
+    monkeypatch.setattr(login, "_remove_profile", lambda path: attempted.append(path) or True)
 
     removed = login.sweep_orphans(parent)
 
-    assert removed == 0 and (victim / "keep.txt").read_text() == "precious" and (victim / ".pid").exists()
+    assert removed == 0 and attempted == [] and (victim / "keep.txt").read_text() == "precious" and (victim / ".pid").exists()
 
 
 def test_st_008_ac_4_sweep_never_removes_a_profile_that_belongs_to_another_owner(tmp_path, monkeypatch):
