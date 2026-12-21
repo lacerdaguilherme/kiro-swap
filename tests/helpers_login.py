@@ -34,6 +34,7 @@ with open(os.path.join(here, "calls.jsonl"), "a") as fh:
         "kind": kind,
         "argv": args,
         "xdg": xdg,
+        "cwd": os.getcwd(),
         "xdg_mode": os.stat(xdg).st_mode & 0o777 if xdg and os.path.isdir(xdg) else None,
         "pid_text": open(pid_file).read() if os.path.isfile(pid_file) else None,
         "has_api_key": "KIRO_API_KEY" in os.environ,

@@ -286,7 +286,7 @@ def test_st_005_ac_2_usage_text_cwd_is_a_private_dir_not_the_shared_tmp(tmp_path
     call = calls(tmp_path)[0]
     cwd = Path(call["cwd"]).resolve()
     assert cwd != Path(tempfile.gettempdir()).resolve()
-    assert cwd.name.startswith("kswap-usage-")
+    assert cwd.name.startswith("kswap-kiro-")
     assert call["cwd_mode"] == 0o700
     assert call["cwd_uid"] == os.getuid()
 
