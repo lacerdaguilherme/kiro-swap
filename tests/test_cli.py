@@ -788,7 +788,7 @@ def test_st_006_ac_2_pre_dispatched_commands_must_be_the_first_argument(tmp_path
     [
         ["list", "--json"], ["list", "--refresh", "--usable-first"], ["status", "--json"], ["--debug", "list"],
         ["switch", "2", "--force", "--json"], ["switch", "--strategy", "best", "--json", "--require-idle"],
-        ["switch", "--require-idle", "2"], ["config", "list", "--json"], ["config", "get", "ui.theme", "--json"],
+        ["switch", "--require-idle", "2"], ["config", "list", "--json"], ["config", "get", "strategy.default", "--json"],
         ["remove", "--yes", "2"],
     ],
 )
