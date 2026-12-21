@@ -1,0 +1,204 @@
+"""Talking to the real kiro-cli: locate it, whoami, /usage, version, running PIDs.
+
+Every call runs with an explicit environment (see clean_env) and never logs in,
+logs out or touches the database; kswap never runs `kiro-cli logout`.
+Evidence for the commands and outputs: .context/docs/references/kiro-auth.md
+sections 2.6 and 3 (kiro-cli 3.13.0).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+from .exceptions import KiroCliError
+
+CLI_NAME = "kiro-cli"
+ENV_OVERRIDE = "KSWAP_KIRO_CLI"
+SHIM_DIR_MARK = "/.kswap/bin"
+SHIM_CONTENT_MARKS = (b"shimRunner", b".kswap")
+SHIM_PEEK_BYTES = 4096
+
+# variables that would point kiro-cli at another login or database (DD-13)
+DROPPED_ENV = ("KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID")
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_VERSION_RE = re.compile(r"(\d+\.\d+\.\d+[\w.+-]*)")
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
+def _is_executable_file(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def _in_shim_dir(path: Path) -> bool:
+    return SHIM_DIR_MARK in str(path) + "/"
+
+
+def _is_shim(path: Path) -> bool:
+    """Anything in ~/.kswap/bin (directly or via a symlink), or a file naming the shim runner."""
+    if _in_shim_dir(path) or _in_shim_dir(path.resolve()):
+        return True
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(SHIM_PEEK_BYTES)
+    except OSError:
+        return False
+    return any(mark in head for mark in SHIM_CONTENT_MARKS)
+
+
+def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
+    """KSWAP_KIRO_CLI if set, else the first real kiro-cli on PATH (never the kiro-swap shim)."""
+    env = os.environ if env is None else env
+    override = env.get(ENV_OVERRIDE)
+    if override:
+        path = Path(override)
+        if not _is_executable_file(path):
+            raise KiroCliError(f"{ENV_OVERRIDE} is not an executable file: {override}")
+        return path
+    for entry in env.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        candidate = Path(entry) / CLI_NAME
+        if _is_executable_file(candidate) and not _is_shim(candidate):
+            return candidate
+    raise KiroCliError("kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)")
+
+
+def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> dict[str, str]:
+    """A copy of `base` for kiro-cli children: no API key, home or daemon overrides, no colors."""
+    env = {k: v for k, v in base.items() if k not in DROPPED_ENV}
+    if xdg_data_home is not None:
+        env["XDG_DATA_HOME"] = str(xdg_data_home)
+    env["NO_COLOR"] = "1"
+    return env
+
+
+def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float, cwd: str | None = None):
+    try:
+        return subprocess.run(
+            [str(cli), *args],
+            env=dict(env),
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
+    except OSError as exc:
+        raise KiroCliError(f"cannot run kiro-cli {args[0]}: {exc.strerror or exc}") from None
+
+
+@dataclass(frozen=True)
+class WhoAmI:
+    account_type: str | None
+    start_url: str | None
+    region: str | None
+    email: str | None
+
+    @property
+    def logged_in(self) -> bool:
+        return self.account_type is not None
+
+
+def _text_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def whoami(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> WhoAmI:
+    """`kiro-cli whoami -f json`. The JSON object is followed by plain `Profile:` lines."""
+    proc = _run(cli, ["whoami", "-f", "json"], env, timeout)
+    out = strip_ansi(proc.stdout)
+    start = out.find("{")
+    if start < 0:
+        if "not logged in" in out.lower():
+            return WhoAmI(None, None, None, None)
+        raise KiroCliError(f"kiro-cli whoami gave no JSON (exit {proc.returncode})")
+    try:
+        data, _ = json.JSONDecoder().raw_decode(out[start:])
+    except ValueError:
+        raise KiroCliError("kiro-cli whoami JSON is unreadable") from None
+    return WhoAmI(
+        account_type=_text_or_none(data.get("accountType")),
+        start_url=_text_or_none(data.get("startUrl")),
+        region=_text_or_none(data.get("region")),
+        email=_text_or_none(data.get("email")),
+    )
+
+
+def kiro_cli_version(cli: Path, env: Mapping[str, str], timeout: float = 10.0) -> str | None:
+    """`kiro-cli --version` ("kiro-cli 3.13.0" -> "3.13.0"); None when it cannot be read."""
+    try:
+        proc = _run(cli, ["--version"], env, timeout)
+    except KiroCliError:
+        return None
+    match = _VERSION_RE.search(strip_ansi(proc.stdout))
+    return match.group(1) if match else None
+
+
+def _exe_of(proc_dir: Path) -> str | None:
+    try:
+        target = os.readlink(proc_dir / "exe")
+    except OSError:  # exited meanwhile, or not ours to read
+        return None
+    return target.removesuffix(" (deleted)")
+
+
+def _is_runtime_chat(exe: Path) -> bool:
+    parts = exe.parts
+    under_run = any(a == "kiro-cli" and b == "run" for a, b in zip(parts, parts[1:]))
+    return exe.name.startswith("chat-cli") and under_run
+
+
+def running_pids(cli: Path, proc_root: Path = Path("/proc")) -> list[int]:
+    """PIDs of running kiro-cli processes, minus this process and its parent.
+
+    [A MEDIR] heuristic: a process counts when its exe is the same file as `cli`, or is a
+    `chat-cli*` runtime binary under a `kiro-cli/run/` directory. Which processes the
+    kiro-cli v3 really spawns was not measured.
+    """
+    real = str(cli.resolve())
+    skip = {os.getpid(), os.getppid()}
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return []
+    pids = []
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) in skip:
+            continue
+        exe = _exe_of(entry)
+        if exe is not None and (exe == real or _is_runtime_chat(Path(exe))):
+            pids.append(int(entry.name))
+    return sorted(pids)
+
+
+def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
+    """Output of `kiro-cli chat --no-interactive "/usage" --v2` (stdout + stderr, no ANSI).
+
+    `chat` loads workspace config (hooks, agents, MCP) from its cwd and trusts the workspace by
+    default, so it runs in a fresh private (0700) directory that kswap creates and removes:
+    never in the shared temp dir, where another local user could plant a `.kiro/`.
+    """
+    workdir = tempfile.mkdtemp(prefix="kswap-usage-")
+    try:
+        proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout, cwd=workdir)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+    if proc.returncode != 0:
+        raise KiroCliError(f"kiro-cli /usage exited with {proc.returncode}")
+    return strip_ansi(proc.stdout + proc.stderr)
