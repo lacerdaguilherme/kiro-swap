@@ -1103,8 +1103,15 @@ def test_st_006_ac_5_root_inside_a_container_is_allowed(tmp_path, monkeypatch, c
     assert run(capsys, "list").code == 0
 
 
-def test_st_006_ac_5_the_container_markers_are_the_docker_and_podman_files():
-    assert cli.CONTAINER_MARKERS == ("/.dockerenv", "/run/.containerenv")
+@pytest.mark.parametrize("marker", ["/.dockerenv", "/run/.containerenv"])
+def test_st_006_ac_5_the_docker_and_podman_files_mark_a_container(monkeypatch, marker):
+    monkeypatch.setattr(cli.os.path, "exists", lambda path: path == marker)
+    assert cli._in_container() is True
+
+
+def test_st_006_ac_5_without_a_marker_file_it_is_not_a_container(monkeypatch):
+    monkeypatch.setattr(cli.os.path, "exists", lambda path: False)
+    assert cli._in_container() is False
 
 
 def test_st_006_ac_5_kswap_allow_root_lets_root_through(tmp_path, monkeypatch, capsys, as_root):

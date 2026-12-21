@@ -96,6 +96,8 @@ def fake_login_module(monkeypatch, *, number: int = 4, email: str = "new@example
     module = types.ModuleType("kiro_swap.login")
     module.run_login = run_login
     monkeypatch.setitem(sys.modules, "kiro_swap.login", module)
+    # `from . import login` prefers the package attribute, which exists once the real module was imported
+    monkeypatch.setattr(sys.modules["kiro_swap"], "login", module, raising=False)
     return seen
 
 
