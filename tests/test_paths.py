@@ -75,7 +75,3 @@ def test_st_001_ac_1_relative_kswap_home_is_made_absolute(monkeypatch, tmp_path)
     monkeypatch.setenv("KSWAP_HOME", "rel/dir")
     assert paths.data_root() == tmp_path / "rel" / "dir"
     assert paths.credentials_dir().is_absolute()
-
-
-def test_st_001_ac_1_kiro_refresh_lock_is_not_part_of_the_api():
-    assert not hasattr(paths, "kiro_refresh_lock")

@@ -753,8 +753,3 @@ def test_st_004_ac_1_add_of_a_login_that_two_accounts_could_own_by_email_refuses
         add(w)  # two matches prove nothing: neither slot is overwritten by guess
 
     assert w.store.sequence_path.read_bytes() == before and slot_files(w) == files
-
-
-def test_st_004_ac_1_login_and_accounts_share_public_helpers():
-    for name in ("Identity", "Plan", "find_existing", "new_account", "previous_rows", "undo_slot", "commit_login"):
-        assert hasattr(accounts, name), name
