@@ -1,0 +1,135 @@
+"""unclaimed logins, purge and upgrade (UC-11, UC-12, FR-10).
+
+purge removes only what kswap itself keeps, from an explicit list; it never touches
+the kiro-cli database or any other kiro-cli file, and never follows a symlink.
+upgrade runs `uv tool upgrade` or `pipx upgrade` for the kiro-swap package.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from . import paths
+from .exceptions import ConfigError, ValidationError
+from .locking import FileLock
+from .store import Store
+
+PACKAGE = "kiro-swap"
+PROBE_TIMEOUT = 30
+
+# Everything kswap writes under its data root, oldest-to-newest risk first: the roster goes
+# before the slots it names, the backups last. `.lock` stays: another kswap may hold it.
+PURGE_TARGETS: tuple[str, ...] = ("sequence.json", "credentials", "unclaimed", "cache", "scratch", "settings.json", "backups")
+
+
+@dataclass(frozen=True)
+class PurgeSummary:
+    removed: tuple[str, ...]
+    declined: bool = False
+
+
+# --- unclaimed -------------------------------------------------------------------------
+
+
+def unclaimed_list(store: Store) -> list[dict[str, Any]]:
+    """Metadata of each stashed login (id, savedAt, fingerprint, token types, key names): no values."""
+    return store.list_unclaimed()
+
+
+def unclaimed_purge(store: Store, uid: str) -> None:
+    store.purge_unclaimed(uid)
+
+
+# --- purge -----------------------------------------------------------------------------
+
+
+def _present(root: Path) -> list[Path]:
+    """Targets that exist, a dangling symlink included."""
+    return [p for p in (root / name for name in PURGE_TARGETS) if p.exists() or p.is_symlink()]
+
+
+def _refuse_if_it_holds_the_kiro_database(targets: list[Path]) -> None:
+    db = paths.kiro_db().resolve()
+    for target in targets:
+        if target.is_dir() and not target.is_symlink() and db.is_relative_to(target.resolve()):
+            raise ValidationError(f"refusing to purge: the kiro-cli database {db} is inside {target}")
+
+
+def _remove(target: Path) -> None:
+    """A symlink is unlinked (never its target); rmtree unlinks links inside a folder, it does not follow them."""
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+
+def purge_all(
+    store: Store,
+    *,
+    yes: bool,
+    confirm: Callable[[str], bool] | None,
+) -> PurgeSummary:
+    """Delete kswap's own data. Without `yes`, `confirm(message)` must say True; with neither, ValidationError."""
+    if not yes and confirm is None:
+        raise ValidationError("purge needs a confirmation: pass --yes when there is no terminal to ask on")
+    targets = _present(store.root)
+    if not targets:
+        return PurgeSummary(())
+    _refuse_if_it_holds_the_kiro_database(targets)
+    if not yes:
+        names = ", ".join(t.name for t in targets)
+        message = (
+            f"Remove kswap's data under {store.root}: {names}. "
+            f"The kiro-cli login ({paths.kiro_db()}) is not touched. Continue? [y/N]"
+        )
+        if not confirm(message):
+            return PurgeSummary((), declined=True)
+    with FileLock(paths.lock_file()):
+        removed = []
+        for target in _present(store.root):  # again under the lock: another kswap may have changed it
+            _remove(target)
+            removed.append(target.name)
+    return PurgeSummary(tuple(removed))
+
+
+# --- upgrade ---------------------------------------------------------------------------
+
+Runner = Callable[..., Any]
+
+# tool -> (command that lists what it installed, command that upgrades kiro-swap)
+_INSTALLERS: Mapping[str, tuple[list[str], list[str]]] = {
+    "uv": (["uv", "tool", "list"], ["uv", "tool", "upgrade", PACKAGE]),
+    "pipx": (["pipx", "list", "--short"], ["pipx", "upgrade", PACKAGE]),
+}
+
+
+def _lists_kiro_swap(probe: list[str], env: Mapping[str, str], runner: Runner) -> bool:
+    try:
+        done = runner(probe, env=dict(env), capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and any(line.split()[:1] == [PACKAGE] for line in done.stdout.splitlines())
+
+
+def upgrade_command(env: Mapping[str, str], runner: Runner = subprocess.run) -> list[str] | None:
+    """The command that upgrades kiro-swap with the tool that installed it (uv first), or None."""
+    search_path = env.get("PATH", "")
+    for tool, (probe, upgrade) in _INSTALLERS.items():
+        if shutil.which(tool, path=search_path) and _lists_kiro_swap(probe, env, runner):
+            return list(upgrade)
+    return None
+
+
+def run_upgrade(env: Mapping[str, str], runner: Runner = subprocess.run) -> int:
+    """Run the upgrade command and return its exit code; ConfigError when kiro-swap came from neither tool."""
+    command = upgrade_command(env, runner)
+    if command is None:
+        raise ConfigError(
+            f"cannot tell how {PACKAGE} was installed (it is not in `uv tool list` or `pipx list`); "
+            f"upgrade it the way you installed it, for example `uv tool upgrade {PACKAGE}` or `pipx upgrade {PACKAGE}`"
+        )
+    return runner(command, env=dict(env)).returncode
