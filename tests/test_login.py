@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import textwrap
+import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from helpers_db import sample_rows
@@ -21,7 +25,7 @@ from helpers_login import (
 )
 from helpers_switch import World
 
-from kiro_swap import login, paths
+from kiro_swap import locking, login, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError, MixedTokenTypes, ValidationError
 from kiro_swap.models import AccountRows
 
@@ -72,7 +76,8 @@ def test_st_008_ac_1_kiro_cli_login_runs_in_a_fresh_private_profile_with_a_pid_f
     assert call["argv"] == ["login"]
     assert call["xdg"].startswith(str(paths.scratch_dir() / "kswap-login-"))
     assert call["xdg_mode"] == 0o700
-    assert call["pid_text"] == str(os.getpid())
+    assert call["pid_text"].split()[0] == str(os.getpid())
+    assert call["pid_text"].split()[1:] == [login._start_time(os.getpid())]
     assert call["has_api_key"] is False
     (whoami_call,) = login_calls(w, "whoami")
     assert whoami_call["xdg"] == call["xdg"]  # the identity is read from the temporary profile
@@ -425,7 +430,7 @@ def _dead_pid() -> int:
 def _profile(parent, name: str, pid: int) -> str:
     folder = parent / name
     folder.mkdir(parents=True, mode=0o700)
-    (folder / ".pid").write_text(str(pid))
+    (folder / ".pid").write_text(" ".join(filter(None, (str(pid), login._start_time(pid)))))
     (folder / "kiro-cli").mkdir()
     (folder / "kiro-cli" / "data.sqlite3").write_text("FAKE-LEFTOVER-TOKEN")
     return str(folder)
@@ -549,3 +554,240 @@ def test_st_008_ac_4_a_profile_whose_pid_file_cannot_be_written_is_removed_at_on
         login._new_profile(parent)
 
     assert list(parent.iterdir()) == []
+
+
+# --- ST-008/AC-4: SIGTERM and SIGHUP end the login like Ctrl-C, so the profile with the token is deleted --------
+
+_CHILD = textwrap.dedent(
+    """
+    import sys, time
+    sys.path[:0] = [{src!r}, {tests!r}]
+    from pathlib import Path
+    from helpers_db import make_db, sample_rows
+    from kiro_swap import login
+    from kiro_swap.store import Store
+    def runner(argv, env):
+        folder = Path(env["XDG_DATA_HOME"]) / "kiro-cli"; folder.mkdir(parents=True)
+        make_db(folder / "data.sqlite3", sample_rows("n"), machine=False)   # a token is on disk now
+        Path(sys.argv[2]).write_text("ready"); time.sleep(60); return 0
+    login.run_login(Store(Path(sys.argv[1])), cli=Path("/bin/true"), env={{"PATH": "/usr/bin"}}, interactive_runner=runner)
+    """
+).format(src=str(Path(login.__file__).parents[1]), tests=str(Path(__file__).parent))
+
+
+def _signal_a_login_in_progress(tmp_path, sig) -> tuple[int, list[Path]]:
+    root, ready = tmp_path / "kswap", tmp_path / "ready"
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-c", _CHILD, str(root), str(ready)],
+        env={"KSWAP_HOME": str(root), "PATH": "/usr/bin"},
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(100):
+        if ready.exists():
+            break
+        time.sleep(0.1)
+    assert ready.exists()
+    child.send_signal(sig)
+    code = child.wait(10)
+    return code, list((root / "scratch").glob("kswap-login-*"))
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_st_008_ac_4_a_signal_during_login_deletes_the_profile_that_holds_the_new_token(tmp_path, sig):
+    code, left = _signal_a_login_in_progress(tmp_path, sig)
+
+    assert left == [], f"token left on disk: {[str(p / 'kiro-cli' / 'data.sqlite3') for p in left]}"
+    assert code != 0
+
+
+def test_st_008_ac_4_the_signal_handlers_exist_only_during_the_login_and_the_old_ones_come_back(tmp_path, monkeypatch):
+    w = new_world(tmp_path, monkeypatch)
+    sentinel = lambda signum, frame: None  # noqa: E731
+    before = {sig: signal.signal(sig, sentinel) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    inside = {}
+
+    def runner(argv, env):
+        inside.update({sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)})
+        return 0  # no login happened: run_login fails, and that is fine here
+
+    try:
+        with pytest.raises(KiroCliError):
+            do_login(w, interactive_runner=runner)
+        after = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler or signal.SIG_DFL)
+
+    assert all(handler is not sentinel and callable(handler) for handler in inside.values())
+    assert after == {signal.SIGTERM: sentinel, signal.SIGHUP: sentinel}
+
+
+def test_st_008_ac_4_sigterm_in_the_main_thread_ends_the_login_as_system_exit_and_removes_the_profile(tmp_path, monkeypatch):
+    w = new_world(tmp_path, monkeypatch)
+    seen = {}
+
+    def runner(argv, env):
+        seen["xdg"] = env["XDG_DATA_HOME"]
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.5)
+        return 0
+
+    outside = signal.signal(signal.SIGTERM, lambda signum, frame: None)  # a test must never be killed by its own signal
+    try:
+        with pytest.raises(SystemExit) as exc:
+            do_login(w, interactive_runner=runner)
+    finally:
+        signal.signal(signal.SIGTERM, outside)
+
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert not os.path.exists(seen["xdg"]) and scratch_files() == []
+
+
+def test_st_008_ac_4_a_login_outside_the_main_thread_leaves_the_handlers_alone(tmp_path, monkeypatch):
+    import threading
+
+    w = new_world(tmp_path, monkeypatch)
+    before = signal.getsignal(signal.SIGTERM)
+    result: list = []
+    thread = threading.Thread(target=lambda: result.append(do_login(w)))
+
+    thread.start()
+    thread.join(20)
+
+    assert result and signal.getsignal(signal.SIGTERM) == before
+
+
+def test_st_008_ac_4_a_profile_that_cannot_be_removed_after_an_error_is_announced_on_stderr(tmp_path, monkeypatch, capsys):
+    w = new_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(login, "_remove_profile", lambda path: False)
+
+    with pytest.raises(KiroCliError):
+        do_login(w, interactive_runner=lambda argv, env: 3)
+
+    err = capsys.readouterr().err
+    assert "could not remove the temporary login profile" in err and "delete it by hand" in err
+
+
+# --- ST-008/AC-4: the pid-file holds the process start time, so a reused pid is an orphan ----------------------------
+
+
+def test_st_008_ac_4_a_profile_whose_pid_was_reused_by_another_process_is_swept(tmp_path):
+    parent = tmp_path / "scratch"
+    parent.mkdir()
+    reused = parent / "kswap-login-reused"
+    reused.mkdir(mode=0o700)
+    (reused / ".pid").write_text("1 0")  # pid 1 is alive, but it did not start at tick 0: not the kswap that wrote this
+    (reused / "token").write_text("FAKE")
+
+    assert login.sweep_orphans(parent) == 1 and not reused.exists()
+
+
+def test_st_008_ac_4_a_pid_file_without_a_start_time_does_not_keep_a_profile_alive(tmp_path):
+    parent = tmp_path / "scratch"
+    parent.mkdir()
+    old = parent / "kswap-login-old"
+    old.mkdir(mode=0o700)
+    (old / ".pid").write_text("1")
+
+    assert login.sweep_orphans(parent) == 1
+
+
+def test_st_008_ac_4_the_process_that_wrote_the_pid_file_keeps_its_profile(tmp_path):
+    parent = tmp_path / "scratch"
+    profile = login._new_profile(parent)
+
+    assert login.sweep_orphans(parent) == 0 and profile.is_dir()
+    pid_text = (profile / ".pid").read_text().split()
+    assert pid_text == [str(os.getpid()), login._start_time(os.getpid())]
+
+
+def test_st_008_ac_4_the_start_time_is_field_22_even_when_the_process_name_has_spaces_and_parens(monkeypatch):
+    fake = "4242 (my (odd) name) S " + " ".join(str(n) for n in range(4, 22)) + " 987654 23 24"
+    fields = fake.rpartition(")")[2].split()
+    assert fields[19] == "987654"
+    monkeypatch.setattr(login.Path, "read_text", lambda self, *a, **k: fake)
+    assert login._start_time(4242) == "987654"
+
+
+def test_st_008_ac_4_the_start_time_is_none_for_a_process_that_does_not_exist():
+    assert login._start_time(2**22 + 12345) is None
+
+
+# --- ST-008/AC-3: --region is demanded unless the start URL really carries a region ------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://my-org-prod-1.awsapps.com/start", "https://d-1.awsapps.com/start", "https://us-1.awsapps.com/start",
+     "https://my-org-1.awsapps.com/start", "https://d-1.awsapps.com/start?region=my-org-prod-1"],
+)
+def test_st_008_ac_3_a_host_that_only_looks_like_a_region_does_not_replace_the_region_flag(url):
+    with pytest.raises(ValidationError, match="--region"):
+        login.login_args(identity_provider=url, region=None, license=None, social=None, use_device_flow=False)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://d-1.us-east-2.awsapps.com/start", "https://d-1.awsapps.com/start?region=eu-west-1",
+     "https://d-1.awsapps.com/start/#/?region=ap-southeast-1", "https://d-1.us-gov-west-1.awsapps.com/start"],
+)
+def test_st_008_ac_3_a_real_region_in_the_host_or_the_query_makes_the_flag_optional(url):
+    assert login.login_args(identity_provider=url, region=None, license=None, social=None, use_device_flow=False) == [
+        "login", "--identity-provider", url
+    ]
+
+
+# --- ST-008/AC-1: slot and roster are written while the kswap file lock is held -----------------------------------------
+
+
+def test_st_008_ac_1_login_writes_slot_and_roster_while_the_file_lock_is_held(tmp_path, monkeypatch):
+    w = login_world(tmp_path, monkeypatch, relogin_rows("a"), who_tag="a")
+    held = {"now": False, "at_write": None, "at_save": None}
+
+    class Spy(locking.FileLock):
+        def __enter__(self):
+            held["now"] = True
+            return super().__enter__()
+
+        def __exit__(self, *exc_info):
+            held["now"] = False
+            return super().__exit__(*exc_info)
+
+    real_write, real_save = type(w.store).write_slot, type(w.store).save
+    monkeypatch.setattr(login, "FileLock", Spy)
+    monkeypatch.setattr(type(w.store), "write_slot", lambda self, *a, **k: (held.__setitem__("at_write", held["now"]), real_write(self, *a, **k))[1])
+    monkeypatch.setattr(type(w.store), "save", lambda self, r: (held.__setitem__("at_save", held["now"]), real_save(self, r))[1])
+
+    do_login(w)
+
+    assert held["at_write"] is True and held["at_save"] is True
+
+
+# --- ST-008/AC-2: a kill between the slot and the roster of a login leaves a state `login` repairs ---------------------
+
+
+def test_st_008_ac_2_a_kill_between_slot_and_roster_names_the_repair_and_login_repairs_it(tmp_path, monkeypatch):
+    w = login_world(tmp_path, monkeypatch, relogin_rows("a"), who_tag="a")
+    real_save = type(w.store).save
+    pid = os.fork()
+    if pid == 0:
+        try:
+            monkeypatch.setattr(type(w.store), "save", lambda self, r: os._exit(9))
+            do_login(w, "1")
+        finally:
+            os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    assert os.WEXITSTATUS(status) == 9
+    monkeypatch.setattr(type(w.store), "save", real_save)
+
+    roster = w.store.load()
+    slot_file = w.root / "credentials" / f"{roster.accounts[1].id}.json"
+    assert json.loads(slot_file.read_text())["rows"] == relogin_rows("a").to_dict()  # the new token is in the slot
+    assert roster.accounts[1].fingerprint != relogin_rows("a").fingerprint  # the roster did not follow
+    with pytest.raises(Exception, match=r"kswap login 1"):
+        w.store.read_slot(roster.accounts[1])
+
+    do_login(w, "1")  # the repair the message names
+
+    assert w.store.load().accounts[1].fingerprint == relogin_rows("a").fingerprint
+    assert w.store.read_slot(w.store.load().accounts[1]) == relogin_rows("a")

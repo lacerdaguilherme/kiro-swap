@@ -10,13 +10,12 @@ error. Slot files are named by an immutable id, so swap and move rewrite only se
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Callable, Mapping
 
 from . import kirodb, paths
-from .exceptions import ConfigError, EmptyLiveLogin, KswapError, ValidationError
+from .exceptions import AmbiguousAccount, ConfigError, EmptyLiveLogin, KswapError, ValidationError
 from .kirocli import WhoAmI, kiro_cli_version, whoami
 from .locking import FileLock
 from .models import (
@@ -26,14 +25,13 @@ from .models import (
     normalize_priority,
     normalize_threshold,
 )
+from .ownership import REGION_KEY, START_URL_KEY, email_matches, find_owner, live_identity, profile_arn, state_text
 from .store import Roster, Store
 
 Confirm = Callable[[str], bool]
 
-_START_URL_KEY = "auth.idc.start-url"
-_REGION_KEY = "auth.idc.region"
-_PROFILE_KEY = "api.codewhisperer.profile"
 SLOT_CAP = 99  # move accepts a destination up to max(SLOT_CAP, highest slot in use), as the cswap does
+MAX_SLOT = 9999  # no command takes a slot above this, however many accounts exist
 
 
 class Declined(ConfigError):
@@ -66,7 +64,7 @@ def _ask(prompt: str, confirm: Confirm | None, *, hint: str) -> None:
 
 
 @dataclass(frozen=True)
-class _Identity:
+class Identity:
     email: str
     start_url: str | None
     region: str | None
@@ -77,31 +75,12 @@ class _Identity:
 
 
 @dataclass(frozen=True)
-class _Plan:
+class Plan:
     """Where an added login goes: its number, the account it updates, the account it replaces."""
 
     number: int
     existing: Account | None
     replaced: Account | None
-
-
-def _state_text(rows: AccountRows, key: str) -> str | None:
-    """kiro-cli stores some strings JSON-quoted; return the bare text."""
-    raw = rows.state.get(key)
-    if raw is not None and raw.startswith('"'):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return None
-    return raw if isinstance(raw, str) else None
-
-
-def _profile_arn(rows: AccountRows) -> str | None:
-    try:
-        arn = json.loads(rows.state[_PROFILE_KEY]).get("arn")
-    except (KeyError, ValueError, AttributeError):
-        return None
-    return arn if isinstance(arn, str) else None
 
 
 def _read_live(db) -> AccountRows:
@@ -112,46 +91,47 @@ def _read_live(db) -> AccountRows:
     return live
 
 
-def _identity(live: AccountRows, who: WhoAmI, version: str | None) -> _Identity:
+def _identity(live: AccountRows, who: WhoAmI, version: str | None) -> Identity:
     if not who.logged_in or not who.email:
         raise ValidationError(
             "kiro-cli whoami gave no e-mail for the live login (no network?); nothing was saved, try again online"
         )
     token_type = live.token_type
     assert token_type is not None  # _read_live refused a login without a token
-    return _Identity(
+    return Identity(
         email=who.email,
-        start_url=who.start_url or _state_text(live, _START_URL_KEY),
-        region=who.region or _state_text(live, _REGION_KEY),
-        profile_arn=_profile_arn(live),
+        start_url=who.start_url or state_text(live, START_URL_KEY),
+        region=who.region or state_text(live, REGION_KEY),
+        profile_arn=profile_arn(live),
         fingerprint=live.fingerprint,
         token_type=token_type,
         kiro_cli_version=version,
     )
 
 
-def _find_existing(store: Store, roster: Roster, ident: _Identity) -> Account | None:
-    """The account this login already belongs to: same fingerprint, else same e-mail and start URL."""
-    by_fingerprint = store.slot_by_fingerprint(roster, ident.fingerprint)
-    if by_fingerprint is not None:
-        return by_fingerprint
-    for number in roster.sequence:
-        acct = roster.accounts[number]
-        if acct.email.lower() == ident.email.lower() and acct.start_url == ident.start_url:
-            return acct
-    return None
+def find_existing(roster: Roster, ident: Identity) -> Account | None:
+    """The account this login already belongs to (DD-3): same fingerprint, else same e-mail and start URL.
+
+    Two accounts with that e-mail and start URL are an error: saving would overwrite one of them by guess.
+    """
+    owner = find_owner(roster, fingerprint=ident.fingerprint, email=ident.email, start_url=ident.start_url)
+    twins = email_matches(roster, email=ident.email, start_url=ident.start_url)
+    if owner is None and len(twins) > 1:
+        numbers = " and ".join(str(a.number) for a in twins)
+        raise AmbiguousAccount(f"accounts {numbers} both match {ident.email}; remove one with `kswap remove` and run this again")
+    return owner
 
 
-def _plan(store: Store, roster: Roster, ident: _Identity, slot: int | None) -> _Plan:
-    existing = _find_existing(store, roster, ident)
+def _plan(store: Store, roster: Roster, ident: Identity, slot: int | None) -> Plan:
+    existing = find_existing(roster, ident)
     if slot is None:
-        return _Plan(existing.number if existing else store.next_number(roster), existing, None)
+        return Plan(existing.number if existing else store.next_number(roster), existing, None)
     occupant = roster.accounts.get(slot)
     other = occupant is not None and (existing is None or occupant.number != existing.number)
-    return _Plan(slot, existing, occupant if other else None)
+    return Plan(slot, existing, occupant if other else None)
 
 
-def _new_account(store: Store, plan: _Plan, ident: _Identity) -> Account:
+def new_account(store: Store, plan: Plan, ident: Identity) -> Account:
     """The updated account keeps alias, disabled, priority and threshold; a new one starts clean."""
     fields = dict(
         number=plan.number, email=ident.email, start_url=ident.start_url, region=ident.region,
@@ -163,7 +143,7 @@ def _new_account(store: Store, plan: _Plan, ident: _Identity) -> Account:
     return Account(id=store.new_id(), added=_utc_now(), **fields)
 
 
-def _place(roster: Roster, plan: _Plan, account: Account) -> Roster:
+def _place(roster: Roster, plan: Plan, account: Account) -> Roster:
     """The roster with `account` at plan.number; the account it moved from or replaced is gone."""
     old = plan.existing.number if plan.existing is not None else None
     sequence = list(roster.sequence)
@@ -179,7 +159,7 @@ def _place(roster: Roster, plan: _Plan, account: Account) -> Roster:
     return Roster(active=plan.number, sequence=tuple(sequence), accounts=accounts)
 
 
-def _confirm_overwrite(store: Store, ident: _Identity, slot: int | None, confirm: Confirm | None, no_input: bool) -> Account | None:
+def _confirm_overwrite(store: Store, ident: Identity, slot: int | None, confirm: Confirm | None, no_input: bool) -> Account | None:
     """Before the lock: ask about overwriting another account's slot. Returns the account confirmed."""
     plan = _plan(store, store.load(), ident, slot)
     if plan.replaced is None:
@@ -191,35 +171,43 @@ def _confirm_overwrite(store: Store, ident: _Identity, slot: int | None, confirm
     return plan.replaced
 
 
-def _store_login(store: Store, db, live: AccountRows, ident: _Identity, slot: int | None, alias: str | None, confirmed: Account | None) -> Account:
+def _store_login(store: Store, db, live: AccountRows, ident: Identity, slot: int | None, alias: str | None, confirmed: Account | None) -> Account:
     """Under the lock: re-check roster and login, write the slot, then the roster, then drop the replaced slot."""
     roster = store.load()
     plan = _plan(store, roster, ident, slot)
     if plan.replaced is not None and (confirmed is None or confirmed.id != plan.replaced.id):
         raise ConfigError(f"slot {slot} changed while waiting for the answer; nothing was changed, run add again")
     rows = _read_live(db)
-    if (rows.fingerprint, rows.token_type, _state_text(rows, _START_URL_KEY)) != (
-        live.fingerprint, live.token_type, _state_text(live, _START_URL_KEY)
-    ):
+    if live_identity(rows) != live_identity(live):
         raise ValidationError("the live login changed while adding; nothing was saved, run add again")
-    account = _new_account(store, plan, ident)
+    account = new_account(store, plan, ident)
     placed = _place(roster, plan, account)
     if alias is not None:
         placed = store.set_alias(placed, plan.number, alias)
     account = placed.accounts[plan.number]
-    previous = _previous_rows(store, plan.existing)
-    store.write_slot(account.id, rows)
-    try:
-        store.save(placed)
-    except BaseException:
-        _undo_slot(store, account, previous)
-        raise
+    commit_login(store, account, placed, rows, plan.existing)
     if plan.replaced is not None:
         store.delete_slot(plan.replaced.id)
     return account
 
 
-def _previous_rows(store: Store, existing: Account | None) -> AccountRows | None:
+def commit_login(store: Store, account: Account, roster: Roster, rows: AccountRows, existing: Account | None) -> None:
+    """Under the lock: write the slot, then the roster; the slot is put back if the roster fails.
+
+    A hard kill between the two writes of a login whose fingerprint changed leaves the slot ahead
+    of the roster (`read_slot` then names the repair); the token itself is in the slot.
+    """
+    previous = previous_rows(store, existing)
+    store.write_slot(account.id, rows)
+    try:
+        store.save(roster)
+    except BaseException:
+        undo_slot(store, account, previous)
+        raise
+
+
+def previous_rows(store: Store, existing: Account | None) -> AccountRows | None:
+    """The slot's current rows, or None when there is no slot or it is unreadable (a repair overwrites it)."""
     if existing is None:
         return None
     try:
@@ -228,7 +216,7 @@ def _previous_rows(store: Store, existing: Account | None) -> AccountRows | None
         return None
 
 
-def _undo_slot(store: Store, account: Account, previous: AccountRows | None) -> None:
+def undo_slot(store: Store, account: Account, previous: AccountRows | None) -> None:
     """The roster could not be written: put the slot file back as it was (or remove a new one)."""
     if previous is None:
         store.delete_slot(account.id)
@@ -254,8 +242,8 @@ def add_account(
     asks `confirm` first; with no `confirm` or `no_input` that is an error.
     """
     new_alias = None if alias is None else normalize_alias(alias)
-    if slot is not None and slot < 1:
-        raise ValidationError("slot must be 1 or higher")
+    if slot is not None and not 1 <= slot <= MAX_SLOT:
+        raise ValidationError(f"slot must be between 1 and {MAX_SLOT}")
     db = paths.kiro_db()
     live = _read_live(db)
     ident = _identity(live, whoami(cli, env), kiro_cli_version(cli, env))
@@ -268,11 +256,18 @@ def add_account(
 
 
 def _is_live_login(roster: Roster, account: Account) -> bool:
-    """True when the login kiro-cli holds right now is this account's (so removing it loses it)."""
-    try:
-        live = kirodb.read_account_rows(paths.kiro_db())
-    except KswapError:
+    """True when the login kiro-cli holds right now may be this account's (so removing it may lose it).
+
+    A database that cannot be read says nothing, so it counts as live: the reinforced question is
+    asked rather than skipped. Only a database that does not exist is "no live login".
+    """
+    db = paths.kiro_db()
+    if not db.exists() and not db.is_symlink():
         return False
+    try:
+        live = kirodb.read_account_rows(db)
+    except KswapError:
+        return True
     if account.fingerprint is not None:
         return live.fingerprint == account.fingerprint
     return roster.active == account.number and live.token_type is not None
@@ -364,11 +359,11 @@ def set_threshold(store: Store, target: str, value: float | str | None) -> Accou
 
 
 def _slot_number(roster: Roster, value: int | str) -> int:
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        raise ValidationError(f"{value!r} is not a slot number") from None
-    cap = max(SLOT_CAP, *roster.accounts)
+    text = str(value).strip()
+    if not (text.isascii() and text.isdigit()) or len(text) > len(str(MAX_SLOT)):
+        raise ValidationError(f"{value!r} is not a slot number")
+    number = int(text)
+    cap = min(MAX_SLOT, max(SLOT_CAP, *roster.accounts))
     if not 1 <= number <= cap:
         raise ValidationError(f"slot must be between 1 and {cap}")
     return number
