@@ -542,7 +542,7 @@ def test_st_008_ac_4_a_profile_whose_pid_file_cannot_be_written_is_removed_at_on
     def refuse(*args, **kwargs):
         raise OSError("no space left")
 
-    monkeypatch.setattr(login.os, "open", refuse)
+    monkeypatch.setattr(login.os, "fdopen", refuse)
     with pytest.raises(OSError):
         login._new_profile(parent)
 
