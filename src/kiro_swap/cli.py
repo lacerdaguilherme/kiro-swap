@@ -371,7 +371,8 @@ def _cmd_switch(args: argparse.Namespace) -> int:
         ttl = _ttl()
         usages = listing.collect_usage(store, roster, cli, env, _usage_cache(), ttl_seconds=ttl)
     result = switcher.switch_to(store, target=args.operands[0] if args.operands else None, force=args.force,
-                                strategy=strategy, require_idle=args.require_idle, ttl=ttl, usages=usages, cli=cli, env=env)
+                                strategy=strategy, require_idle=args.require_idle, ttl=ttl, usages=usages, cli=cli, env=env,
+                                backups_keep=int(settings.get(None, "backups.keep").value))
     for message in result.warnings:
         _warn(message)
     _json_or(args, result.to_dict, lambda: result.message)

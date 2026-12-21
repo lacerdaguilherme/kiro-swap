@@ -230,6 +230,36 @@ def test_st_006_ac_1_switch_to_a_named_account_ignores_the_strategy_default_sett
     assert got.code == 0 and got.json()["strategy"] == "direct" and got.json()["to"]["number"] == 2
 
 
+def _capture_switch_kwargs(monkeypatch) -> dict:
+    seen: dict = {}
+
+    def fake_switch(store, **kwargs):
+        seen.update(kwargs)
+        raise ConfigError("stop here")
+
+    monkeypatch.setattr(cli.switcher, "switch_to", fake_switch)
+    return seen
+
+
+def test_st_006_ac_1_switch_passes_the_backups_keep_setting_to_the_switcher(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    assert run(capsys, "config", "set", "backups.keep", "17").code == 0
+    seen = _capture_switch_kwargs(monkeypatch)
+
+    run(capsys, "switch", "2")
+
+    assert seen["backups_keep"] == 17
+
+
+def test_st_006_ac_1_switch_uses_the_default_backups_keep_when_the_setting_is_unset(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    seen = _capture_switch_kwargs(monkeypatch)
+
+    run(capsys, "switch", "2")
+
+    assert seen["backups_keep"] == int(cli.settings.KEYS["backups.keep"].default)
+
+
 def test_st_006_ac_1_switch_force_and_require_idle_reach_the_switcher(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
     seen = {}
