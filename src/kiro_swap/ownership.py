@@ -8,16 +8,17 @@ account's. Two accounts that match by e-mail and start URL prove nothing, so the
 
 from __future__ import annotations
 
+import hashlib
 import json
 
-from .models import Account, AccountRows
+from .models import TOKEN_KEYS, Account, AccountRows
 from .store import Roster
 
 START_URL_KEY = "auth.idc.start-url"
 REGION_KEY = "auth.idc.region"
 PROFILE_KEY = "api.codewhisperer.profile"
 
-LoginIdentity = tuple[str | None, str | None, str | None, str | None]
+LoginIdentity = tuple[str | None, str | None, str | None, str | None, str | None]
 
 
 def state_text(rows: AccountRows, key: str) -> str | None:
@@ -40,12 +41,20 @@ def profile_arn(rows: AccountRows) -> str | None:
 
 
 def live_identity(rows: AccountRows) -> LoginIdentity:
-    """What a login says about itself without its tokens: (fingerprint, token type, start URL, profile ARN).
+    """What a login says about itself without its tokens: (fingerprint, token type, start URL, profile ARN, token digest).
 
-    It stays the same while kiro-cli refreshes the token and changes when another account logs in,
-    so two reads of it tell whether `whoami` in between still described the same login.
+    For an IdC login the fingerprint (the registration's client_id) stays the same while kiro-cli
+    refreshes the token and changes when another account logs in, so two reads tell whether `whoami`
+    in between still described the same login. A social or external-idp login has no registration,
+    hence no fingerprint, and often the same profile ARN: its identity then holds the sha256 of the
+    whole token row, so ANY change (another account, or a refresh) makes the two reads differ and
+    the e-mail from `whoami` is no longer proof. The digest is never printed or logged.
     """
-    return (rows.fingerprint, rows.token_type, state_text(rows, START_URL_KEY), profile_arn(rows))
+    token_type = rows.token_type
+    digest = None
+    if rows.fingerprint is None and token_type is not None:
+        digest = hashlib.sha256(rows.auth_kv[TOKEN_KEYS[token_type]].encode()).hexdigest()
+    return (rows.fingerprint, token_type, state_text(rows, START_URL_KEY), profile_arn(rows), digest)
 
 
 def same_account(account: Account, *, fingerprint: str | None, email: str | None, start_url: str | None) -> bool:
