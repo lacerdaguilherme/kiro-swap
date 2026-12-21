@@ -68,6 +68,24 @@ def test_st_001_ac_1_atomic_write_temp_file_is_0600_before_the_rename(tmp_path, 
     assert seen == {"mode": 0o600, "same_dir": True}
 
 
+def test_st_001_ac_1_atomic_write_opens_the_temp_file_with_mode_0600(tmp_path, monkeypatch):
+    modes = []
+    real_open = os.open
+
+    def spy(path, flags, mode=0o777, **kw):
+        modes.append(mode)
+        return real_open(path, flags, mode, **kw)
+
+    monkeypatch.setattr(os, "open", spy)
+    fsutil.atomic_write_text(tmp_path / "f", "x")
+    assert modes[0] == 0o600  # the temp file is never created wider, whatever the umask
+
+
+def test_st_001_ac_1_atomic_write_honours_a_custom_mode(tmp_path):
+    fsutil.atomic_write_text(tmp_path / "f", "x", mode=0o640)
+    assert _mode(tmp_path / "f") == 0o640
+
+
 def test_st_001_ac_1_atomic_write_replaces_content_and_leaves_no_temp(tmp_path):
     target = tmp_path / "f"
     fsutil.atomic_write_text(target, "one")
