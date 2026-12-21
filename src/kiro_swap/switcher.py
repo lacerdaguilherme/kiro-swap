@@ -3,12 +3,16 @@
 Order of a switch (cp-analysis-design.md, Design Model and DD-3..DD-6):
 
 1. pick the target (explicit, or by strategy) and detect a running kiro-cli;
-2. `whoami` outside every lock (network); it is only informative, an unreadable e-mail means
-   "not verifiable", and kswap never runs `kiro-cli logout`;
+2. read the live login's identity, then `whoami` outside every lock (network); `whoami` is only
+   a witness: its e-mail counts as proof only while the live login still has the identity read
+   just before it, an unreadable e-mail means "not verifiable", and kswap never runs
+   `kiro-cli logout`;
 3. under kswap's file lock, re-read the roster and open one SQLite transaction (kirodb) in which
-   `_Decision` reads the live login, proves who owns it, saves it back to that owner's slot when
-   that is safe, and returns the target slot's rows; kirodb reads the result back before COMMIT;
-4. record the new active account and run `whoami` once more, only to warn.
+   `_Decision` reads the live login, proves who owns it (ownership.find_owner), saves it back to
+   that owner's slot when that is safe, and returns the target slot's rows; kirodb reads the
+   result back before COMMIT;
+4. record the new active account (a failure here is a warning: the database already switched) and
+   run `whoami` once more, only to warn.
 
 Nothing here prints or logs a token: warnings and messages name slots and keys only.
 """
@@ -25,7 +29,8 @@ from .kirocli import WhoAmI, running_pids, whoami
 from .kirodb import SwapResult, read_account_rows, swap_account_rows
 from .locking import FileLock
 from .models import REGISTRATION_KEY, Account, AccountRows, Usage
-from .store import Roster, Store
+from .ownership import LoginIdentity, find_owner, live_identity, owner_of_live
+from .store import UNCLAIMED_CAP, Roster, Store
 from .strategy import (
     REASON_ALREADY_ACTIVE,
     REASON_EXHAUSTED,
@@ -105,17 +110,17 @@ def _has_login(store: Store, account: Account) -> bool:
         return False
 
 
-def _choose(store: Store, roster: Roster, name: str, usages: Mapping[int, Usage], ttl: float, now: datetime) -> _Pick:
+def _choose(store: Store, roster: Roster, active: int | None, name: str, usages: Mapping[int, Usage], ttl: float, now: datetime) -> _Pick:
     accounts = [roster.accounts[n] for n in roster.sequence]
 
     def has_credential(account: Account) -> bool:
         return _has_login(store, account)
 
     if name == "rotate":
-        choice = rotate(accounts, roster.active, has_credential=has_credential)
+        choice = rotate(accounts, active, has_credential=has_credential)
     else:
         pick = best if name == "best" else next_available
-        choice = pick(accounts, roster.active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl)
+        choice = pick(accounts, active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl)
     return _Pick(choice.account, choice.reason, name)
 
 
@@ -126,29 +131,26 @@ def _first_to_activate(roster: Roster) -> Account:
     return roster.accounts[roster.sequence[0]]
 
 
-def _pick(store: Store, roster: Roster, target: str | None, name: str, usages: Mapping[int, Usage], ttl: float, now: datetime) -> _Pick:
+def _active_number(roster: Roster, live: AccountRows) -> int | None:
+    """The account the live login belongs to (its fingerprint), else the roster's active one: after
+    a crash between the COMMIT and the save of `active`, or a `kiro-cli login` made outside kswap,
+    the roster's own record is the one that can be stale."""
+    owner = owner_of_live(roster, live)
+    return owner.number if owner is not None else roster.active
+
+
+def _pick(
+    store: Store, roster: Roster, live: AccountRows, target: str | None, name: str,
+    usages: Mapping[int, Usage], ttl: float, now: datetime,
+) -> _Pick:
     if target is not None:
         return _Pick(store.resolve(roster, target), REASON_SWITCHED, STRATEGY_DIRECT)
-    if read_account_rows(paths.kiro_db()).token_type is None:
+    if live.token_type is None:
         return _Pick(_first_to_activate(roster), REASON_ACTIVATED, name)
-    return _choose(store, roster, name, usages, ttl, now)
+    return _choose(store, roster, _active_number(roster, live), name, usages, ttl, now)
 
 
 # --- the decision that runs inside the transaction ----------------------------------------------
-
-
-def _prove_owner(store: Store, roster: Roster, live: AccountRows, who: WhoAmI) -> Account | None:
-    """DD-3: the slot whose fingerprint matches the live login, else the one account whose
-    (e-mail, start URL) is what whoami reported. No proof means no owner; nothing is guessed."""
-    owner = store.slot_by_fingerprint(roster, live.fingerprint)
-    if owner is not None or not who.email or not who.start_url:
-        return owner
-    matches = [
-        a
-        for a in (roster.accounts[n] for n in roster.sequence)
-        if a.email.lower() == who.email.lower() and a.start_url == who.start_url
-    ]
-    return matches[0] if len(matches) == 1 else None
 
 
 def _writeback_problem(live: AccountRows, slot: AccountRows) -> str | None:
@@ -168,10 +170,16 @@ def _writeback_problem(live: AccountRows, slot: AccountRows) -> str | None:
 
 
 class _Decision:
-    """The `decide` callable of kirodb.swap_account_rows: records what it decided for the caller."""
+    """The `decide` callable of kirodb.swap_account_rows: records what it decided for the caller.
 
-    def __init__(self, store: Store, roster: Roster, target: Account, who: WhoAmI, force: bool) -> None:
-        self.store, self.roster, self.target, self.who, self.force = store, roster, target, who, force
+    `seen` is the identity of the live login read just before `whoami` ran. `whoami` described that
+    login, so its e-mail and start URL are used as proof only when the login read inside the
+    transaction still has the same identity; if another account logged in meanwhile, only the
+    fingerprint can prove an owner.
+    """
+
+    def __init__(self, store: Store, roster: Roster, target: Account, who: WhoAmI, seen: LoginIdentity, force: bool) -> None:
+        self.store, self.roster, self.target, self.who, self.seen, self.force = store, roster, target, who, seen, force
         self.reason = REASON_SWITCHED
         self.owner: Account | None = None
         self.warnings: list[str] = []
@@ -182,17 +190,30 @@ class _Decision:
         if no_login:
             self.reason = REASON_ACTIVATED
         elif self.force:
+            if self._is_target(live):
+                return self._already_active(self.target)
             self._keep_unsaved(live, rows)
         else:
-            self.owner = _prove_owner(self.store, self.roster, live, self.who)
+            self.owner = self._prove_owner(live)
             if self.owner is None:
                 self.reason = REASON_UNMANAGED
                 return None
             if self.owner.number == self.target.number:
-                self.reason = REASON_ALREADY_ACTIVE
-                return None
+                return self._already_active(self.owner)
             self._write_back(live, self.owner)
         return rows
+
+    def _prove_owner(self, live: AccountRows) -> Account | None:
+        who = self.who if live_identity(live) == self.seen else WhoAmI(None, None, None, None)
+        return find_owner(self.roster, fingerprint=live.fingerprint, email=who.email, start_url=who.start_url)
+
+    def _is_target(self, live: AccountRows) -> bool:
+        """--force to the account that is already live (same fingerprint) must not swap in an older token."""
+        return self.target.fingerprint is not None and live.fingerprint == self.target.fingerprint
+
+    def _already_active(self, owner: Account) -> None:
+        self.owner = owner
+        self.reason = REASON_ALREADY_ACTIVE
 
     def _target_rows(self, no_login: bool) -> AccountRows:
         rows = self.store.read_slot(self.target)
@@ -205,8 +226,11 @@ class _Decision:
 
     def _keep_unsaved(self, live: AccountRows, target_rows: AccountRows) -> None:
         """--force skips the write-back, so a login that no slot will hold is kept in unclaimed (DD-5)."""
-        if live.auth_kv != target_rows.auth_kv:
-            self.warnings.append(f"the live login was kept in unclaimed ({self.store.stash_unclaimed(live)})")
+        if live.auth_kv == target_rows.auth_kv:
+            return
+        stash = self.store.stash_unclaimed_report(live)
+        self.warnings.append(f"the live login was kept in unclaimed ({stash.id})")
+        self.warnings.extend(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}" for gone in stash.pruned)
 
     def _write_back(self, live: AccountRows, owner: Account) -> None:
         """Save the live login (possibly refreshed by kiro-cli) in the owner's slot, before the COMMIT."""
@@ -268,18 +292,31 @@ def _message(reason: str, target: Account) -> str:
     }.get(reason) or _NO_SWITCH_MESSAGES[reason]
 
 
-def _perform(store: Store, picked: Account, who: WhoAmI, force: bool) -> tuple[Account, _Decision, str]:
+def _save_active(store: Store, roster: Roster, number: int, warnings: list[str]) -> None:
+    """Record the active account. The database has already switched, so a failure here is a warning:
+    the live login's fingerprint finds its owner anyway, and the next command repairs `active`."""
+    try:
+        store.save(replace(roster, active=number))
+    except (KswapError, OSError) as exc:
+        warnings.append(
+            f"the login was switched, but the active account in sequence.json could not be updated ({exc}); "
+            "the next kswap command repairs it"
+        )
+
+
+def _perform(
+    store: Store, picked: Account, who: WhoAmI, seen: LoginIdentity, force: bool, backups_keep: int
+) -> tuple[Account, _Decision, str]:
     """Under the file lock: one transaction, then the roster's active account."""
     with FileLock(paths.lock_file()):
         roster = store.load()
         target = _same_account(roster, picked)
-        decision = _Decision(store, roster, target, who, force)
-        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir())
+        decision = _Decision(store, roster, target, who, seen, force)
+        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir(), backups_keep=backups_keep)
         reason = _final_reason(decision.reason, swap)
         roster = decision.roster
         if reason != REASON_UNMANAGED and roster.active != target.number:
-            roster = replace(roster, active=target.number)
-            store.save(roster)
+            _save_active(store, roster, target.number, decision.warnings)
     return target, decision, reason
 
 
@@ -292,6 +329,7 @@ def switch_to(
     require_idle: bool = False,
     ttl: float = DEFAULT_TTL_SECONDS,
     usages: Mapping[int, Usage] | None = None,
+    backups_keep: int = 5,
     cli,
     env: Mapping[str, str],
     now: datetime | None = None,
@@ -299,31 +337,39 @@ def switch_to(
     """Switch the live login to `target` (NUM, alias or e-mail), or to the one `strategy` picks.
 
     `usages` (account number -> Usage) comes from the caller; this module never reads credits.
-    A no-op returns switched=False with a reason; errors (ConfigError, StoreError, DbError,
-    SwitchVerifyError, KiroCliRunning, ...) leave the live login, the slots and the roster as they were.
+    A no-op returns switched=False with a reason. Errors before the COMMIT (ConfigError, StoreError,
+    DbError, SwitchVerifyError, KiroCliRunning, ...) leave the live login, the slots and the roster
+    as they were. The COMMIT is the point of no return: recording the new active account comes
+    after it, and if that write fails the switch stands, a warning says so, and the live login's
+    owner (found by fingerprint) is what later commands go by. Without `target`, rotate/best/
+    next-available start from the owner of the live login, not from the roster's possibly stale
+    `active`. `--force` to the account that is already live is a no-op (`already-active`).
     """
     if strategy not in STRATEGIES:
         raise ConfigError(f"unknown strategy {strategy!r}; use one of {', '.join(STRATEGIES)}")
     roster = store.load()
     if not roster.accounts:
         raise ConfigError("No accounts are managed yet; run `kswap add` first")
-    pick = _pick(store, roster, target, strategy, usages or {}, ttl, now or datetime.now(timezone.utc))
+    live = read_account_rows(paths.kiro_db())
+    seen = live_identity(live)
+    pick = _pick(store, roster, live, target, strategy, usages or {}, ttl, now or datetime.now(timezone.utc))
     pids = running_pids(cli)
     if pids and require_idle and pick.account is not None:
         raise KiroCliRunning(f"kiro-cli is running (PID {', '.join(map(str, pids))}) and --require-idle was given; nothing was changed")
     warnings = [_running_warning(pids)] if pids else []
     running = bool(pids)
+    active = _active_number(roster, live)
     if pick.account is None:
-        active = roster.accounts.get(roster.active) if roster.active is not None else None
-        return SwitchResult(False, active, None, pick.strategy, pick.reason, _NO_SWITCH_MESSAGES[pick.reason], tuple(warnings), running)
+        current = roster.accounts.get(active) if active is not None else None
+        return SwitchResult(False, current, None, pick.strategy, pick.reason, _NO_SWITCH_MESSAGES[pick.reason], tuple(warnings), running)
 
     who = _whoami_or_unknown(cli, env, warnings)
-    chosen, decision, reason = _perform(store, pick.account, who, force)
+    chosen, decision, reason = _perform(store, pick.account, who, seen, force, backups_keep)
     warnings.extend(decision.warnings)
     switched = reason in (REASON_SWITCHED, REASON_ACTIVATED)
     if switched:
         _warn_if_whoami_disagrees(cli, env, chosen, warnings)
-    leaving = decision.owner or (roster.accounts.get(roster.active) if reason == REASON_SWITCHED else None)
+    leaving = decision.owner or (roster.accounts.get(active) if reason == REASON_SWITCHED else None)
     return SwitchResult(switched, leaving, chosen, pick.strategy, reason, _message(reason, chosen), tuple(warnings), running)
 
 

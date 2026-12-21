@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import threading
 from dataclasses import replace
 
 import pytest
 from helpers_db import sample_rows
-from helpers_switch import World, make_world, rows_for
+from helpers_login import relogin_rows
+from helpers_switch import World, make_world, rows_for, whoami_json
 
 from kiro_swap import accounts, kirodb, paths
-from kiro_swap.exceptions import ConfigError, EmptyLiveLogin, KiroCliError, KswapError, ValidationError
+from kiro_swap.exceptions import AmbiguousAccount, ConfigError, EmptyLiveLogin, KiroCliError, KswapError, ValidationError
 from kiro_swap.locking import FileLock
 from kiro_swap.models import AccountRows
 
@@ -668,3 +671,90 @@ def test_st_004_ac_3_an_account_without_fingerprint_counts_as_live_when_it_is_th
 
     with pytest.raises(ValidationError, match="live login"):
         accounts.remove_account(w.store, "1", yes=True)
+
+
+# --- ST-004/AC-3: the live-login guard of remove fails closed ----------------------------------------------
+
+
+def test_st_004_ac_3_an_unreadable_live_database_still_asks_the_reinforced_question(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)  # account 1 is the live, active login
+    conn = sqlite3.connect(w.db)  # a newer kiro-cli stored a key kswap does not know: the database cannot be read
+    conn.execute("INSERT INTO auth_kv VALUES ('kirocli:future:token', '{}')")
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(ValidationError, match="live login"):
+        accounts.remove_account(w.store, "1", yes=True)
+
+    assert 1 in w.store.load().accounts and len(slot_files(w)) == 3
+    accounts.remove_account(w.store, "1", yes=True, confirm_active=lambda prompt: True)
+    assert set(w.store.load().accounts) == {2, 3}
+
+
+def test_st_004_ac_3_a_missing_live_database_means_there_is_no_live_login_to_protect(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    w.db.unlink()
+
+    accounts.remove_account(w.store, "1", yes=True)
+
+    assert set(w.store.load().accounts) == {2, 3}
+
+
+# --- ST-004/AC-2 and AC-4: slot numbers are plain, bounded digits -------------------------------------------
+
+
+def test_st_004_ac_2_add_slot_has_the_same_ceiling_as_move(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=("a",), whoami_tag="a")
+
+    with pytest.raises(ValidationError, match="9999"):
+        add(w, slot=accounts.MAX_SLOT + 1)
+    with pytest.raises(ValidationError):
+        add(w, slot=10**9)
+    assert w.store.load().sequence == (1,)
+
+    set_live(w, sample_rows("z"))
+    (w.cli_dir / "config.json").write_text(json.dumps({"whoami": {"stdout": whoami_json("z")}, "version": {"stdout": "kiro-cli 3.13.0\n"}}))
+    assert add(w, slot=accounts.MAX_SLOT).number == accounts.MAX_SLOT
+
+
+@pytest.mark.parametrize("bad", ["1_0", "+5", "-5", "\u0665", " 5 5", "5.0", "", "99999999999999999999"])
+def test_st_004_ac_4_move_accepts_only_ascii_digits_within_the_ceiling(tmp_path, monkeypatch, bad):
+    w = make_world(tmp_path, monkeypatch)
+    before = w.store.sequence_path.read_bytes()
+
+    with pytest.raises(ValidationError):
+        accounts.move_account(w.store, "1", bad)
+
+    assert w.store.sequence_path.read_bytes() == before
+
+
+def test_st_004_ac_4_move_still_takes_plain_digits_with_spaces_around_them(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+
+    accounts.move_account(w.store, "1", " 7 ")
+
+    assert set(w.store.load().accounts) == {2, 3, 7}
+
+
+# --- ST-004/AC-1: the shared helpers are public API and add uses the shared owner rule -----------------------
+
+
+def test_st_004_ac_1_add_of_a_login_that_two_accounts_could_own_by_email_refuses_to_pick_one(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("a"), whoami_tag="a")
+    roster = w.store.load()
+    twin = replace(roster.accounts[2], email="a@example.com", start_url=roster.accounts[1].start_url, fingerprint="other-1")
+    other = replace(roster.accounts[1], fingerprint="other-2")
+    w.store.save(replace(roster, accounts={**roster.accounts, 1: other, 2: twin}))
+    set_live(w, relogin_rows("a"))  # a new client_id: only e-mail + start URL can say whose it is
+
+    before, files = w.store.sequence_path.read_bytes(), slot_files(w)
+
+    with pytest.raises(AmbiguousAccount, match="accounts 1 and 2"):
+        add(w)  # two matches prove nothing: neither slot is overwritten by guess
+
+    assert w.store.sequence_path.read_bytes() == before and slot_files(w) == files
+
+
+def test_st_004_ac_1_login_and_accounts_share_public_helpers():
+    for name in ("Identity", "Plan", "find_existing", "new_account", "previous_rows", "undo_slot", "commit_login"):
+        assert hasattr(accounts, name), name

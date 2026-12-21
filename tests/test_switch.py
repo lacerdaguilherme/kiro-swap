@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -10,13 +11,15 @@ from datetime import datetime, timezone
 import pytest
 from helpers_db import dump, machine_dump, sample_rows
 from helpers_kiro import calls
+from helpers_login import relogin_rows
 from helpers_switch import World, make_world, rows_for
 
-from kiro_swap import kirodb, paths, switcher
+from kiro_swap import accounts, kirodb, locking, paths, switcher
 from kiro_swap.exceptions import ConfigError, EmptyLiveLogin, KiroCliError, KiroCliRunning, StoreError
 from kiro_swap.kirocli import WhoAmI
 from kiro_swap.locking import FileLock
 from kiro_swap.models import AccountRows, Usage
+from kiro_swap.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -711,3 +714,290 @@ def test_st_003_ac_5_a_forced_switch_to_rows_already_in_place_reports_already_ac
 
     assert_noop(result, "already-active")
     assert w.store.list_unclaimed() == []
+
+
+# --- ST-003/AC-3 and AC-2: the proof of the owner uses a whoami that still describes the live login ---
+
+
+def _login_changes_right_after_whoami(w: World, monkeypatch, new_login: AccountRows) -> None:
+    real_whoami = switcher.whoami
+
+    def whoami_then_the_login_changes(cli, env, *args, **kwargs):
+        seen = real_whoami(cli, env, *args, **kwargs)  # described the login that was live when asked
+        kirodb.swap_account_rows(w.db, lambda cur: new_login)
+        return seen
+
+    monkeypatch.setattr(switcher, "whoami", whoami_then_the_login_changes)
+
+
+def test_st_003_ac_3_a_whoami_that_is_stale_never_proves_the_owner_of_another_login(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    slot_a = slot_bytes(w, 1)
+    foreign = rows_for("x", expires_at="2031-01-01T00:00:00.000000000Z")
+    _login_changes_right_after_whoami(w, monkeypatch, foreign)
+
+    result = go(w, target="2")
+
+    assert slot_bytes(w, 1) == slot_a  # X's login was not written over account 1's saved login
+    assert result.reason == "unmanaged-account" and result.switched is False
+    assert live_rows(w) == foreign and w.store.load().accounts[1].fingerprint == sample_rows("a").fingerprint
+
+
+def test_st_003_ac_3_a_stale_whoami_still_leaves_the_owner_provable_by_fingerprint(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    _login_changes_right_after_whoami(w, monkeypatch, rows_for("c"))  # account 3's own login became the live one
+
+    result = go(w, target="2")
+
+    assert result.switched is True and result.from_.number == 3
+    assert w.store.read_slot(w.store.load().accounts[3]) == sample_rows("c")
+
+
+def test_st_003_ac_2_a_token_refresh_between_whoami_and_the_lock_keeps_the_email_proof(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    relogin = relogin_rows("a")  # same account, new client_id: only e-mail + start URL can prove it
+    kirodb.swap_account_rows(w.db, lambda cur: relogin)
+    token_key = "kirocli:odic:token"
+    newer_token = rows_for("a", expires_at="2031-01-01T00:00:00.000000000Z").auth_kv[token_key]
+    refreshed = replace(relogin, auth_kv={**relogin.auth_kv, token_key: newer_token})
+    _login_changes_right_after_whoami(w, monkeypatch, refreshed)
+
+    result = go(w, target="2")
+
+    assert result.switched is True and result.from_.number == 1
+    saved = w.store.read_slot(w.store.load().accounts[1])
+    assert saved == refreshed  # the refreshed token of the same login was saved back
+
+
+# --- DD-3 for a login without a start URL (social / external IdP) ----------------------------------
+
+
+def _social_world(tmp_path, monkeypatch) -> World:
+    w = make_world(tmp_path, monkeypatch, tags=("a", "b"), live=None, whoami_tag="a")
+    accounts_ = {n: replace(a, token_type="social", fingerprint=None, start_url=None) for n, a in w.store.load().accounts.items()}
+    roster = replace(w.store.load(), accounts=accounts_)
+    w.store.save(roster)
+    for number, tag in ((1, "a"), (2, "b")):
+        w.store.write_slot(accounts_[number].id, sample_rows(tag, ttype="social"))
+    kirodb.swap_account_rows(w.db, lambda cur: sample_rows("a", ttype="social"))
+    (w.cli_dir / "config.json").write_text(json.dumps({
+        "whoami": {"stdout": json.dumps({"accountType": "Google", "email": "a@example.com"}) + "\n"},
+        "version": {"stdout": "kiro-cli 3.13.0\n"},
+    }))
+    return w
+
+
+def test_st_003_ac_2_a_social_login_without_a_start_url_is_proven_by_its_email_and_written_back(tmp_path, monkeypatch):
+    w = _social_world(tmp_path, monkeypatch)
+    live = sample_rows("a", ttype="social")
+    token_key = "kirocli:social:token"
+    refreshed = replace(live, auth_kv={token_key: live.auth_kv[token_key].replace("FAKE-ACCESS-a", "FAKE-ACCESS-a-REFRESHED")})
+    kirodb.swap_account_rows(w.db, lambda cur: refreshed)
+
+    result = go(w, target="2")
+
+    assert result.reason != "unmanaged-account" and result.switched is True
+    assert w.store.read_slot(w.store.load().accounts[1]) == refreshed
+
+
+# --- ST-003/AC-1: rotate, best and next-available start from the owner of the live login --------------
+
+
+@pytest.mark.parametrize("strategy", ["rotate", "best", "next-available"])
+def test_st_003_ac_1_a_stale_active_does_not_decide_where_the_strategy_starts(tmp_path, monkeypatch, strategy):
+    w = make_world(tmp_path, monkeypatch, live=sample_rows("b"), active=1, whoami_tag="b")  # kiro-cli holds account 2
+    now = datetime.now(timezone.utc).isoformat()
+    usages = {n: Usage(status="ok", used=10 * n, limit=1000, fetched_at=now, semantics="used") for n in (1, 2, 3)}
+
+    result = go(w, strategy=strategy, usages=usages)
+
+    assert result.switched is True and result.from_.number == 2
+    assert result.to.number != 2 and live_rows(w) == sample_rows("abc"[result.to.number - 1])
+    assert w.store.load().active == result.to.number
+
+
+def test_st_003_ac_5_a_noop_names_the_owner_of_the_live_login_as_the_current_account(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch, tags=("a", "b"), live=sample_rows("b"), active=1, whoami_tag="b")
+    (w.root / "credentials" / f"{w.store.load().accounts[1].id}.json").unlink()  # nothing switchable but the live one
+
+    result = go(w)
+
+    assert result.switched is False and result.from_.number == 2
+
+
+# --- ST-003/AC-1: --force to the account that is already live changes nothing ----------------------
+
+
+def test_st_003_ac_1_force_to_the_account_that_is_already_live_never_swaps_in_an_older_token(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    fresher = rows_for("a", expires_at="2031-01-01T00:00:00.000000000Z")  # kiro-cli refreshed account 1's token
+    kirodb.swap_account_rows(w.db, lambda cur: fresher)
+
+    result = go(w, target="1", force=True)
+
+    assert_noop(result, "already-active")
+    assert live_rows(w) == fresher and w.store.list_unclaimed() == []
+    assert not paths.backups_dir().exists()
+
+
+# --- ST-003/AC-1: the unclaimed cap is announced -----------------------------------------------------
+
+
+def test_st_003_ac_1_a_forced_switch_that_pushes_out_an_unclaimed_login_says_so(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    kirodb.swap_account_rows(w.db, lambda cur: sample_rows("x"))  # nobody owns it: --force keeps it in unclaimed
+    ids = [w.store.stash_unclaimed(sample_rows(f"old{i}")) for i in range(5)]
+
+    result = go(w, target="2", force=True)
+
+    gone = [i for i in ids if i not in {u["id"] for u in w.store.list_unclaimed()}]
+    assert len(gone) == 1
+    assert f"unclaimed login {gone[0]} was dropped to keep 5" in result.warnings
+
+
+# --- ST-003/AC-1: backups_keep reaches the database layer, `active` is saved after the COMMIT ------------
+
+
+def test_st_003_ac_1_backups_keep_is_handed_to_the_database_swap(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    seen = {}
+    real = switcher.swap_account_rows
+    monkeypatch.setattr(switcher, "swap_account_rows", lambda *a, **k: (seen.update(k), real(*a, **k))[1])
+
+    go(w, target="2", backups_keep=9)
+
+    assert seen["backups_keep"] == 9
+
+
+def test_st_003_ac_1_a_failed_save_of_active_after_the_commit_is_a_warning_and_the_switch_stands(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    real_save = Store.save
+
+    def refuse_active(self, roster):
+        if roster.active == 2:
+            raise OSError("disk full")
+        return real_save(self, roster)
+
+    monkeypatch.setattr(Store, "save", refuse_active)
+
+    result = go(w, target="2")
+
+    assert result.switched is True and live_rows(w) == sample_rows("b")
+    assert any("could not be updated" in warning and "repairs it" in warning for warning in result.warnings)
+    monkeypatch.setattr(Store, "save", real_save)
+    assert w.store.load().active == 1  # stale, and the next command goes by the live login's fingerprint
+    assert go(w).from_.number == 2
+
+
+# --- ST-003/AC-1: two kswap never switch at the same time -------------------------------------------------
+
+
+def test_st_003_ac_1_the_swap_runs_while_the_kswap_file_lock_is_held(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    held = {"now": False, "at_swap": None, "at_save": []}
+
+    class Spy(locking.FileLock):
+        def __enter__(self):
+            held["now"] = True
+            return super().__enter__()
+
+        def __exit__(self, *exc_info):
+            held["now"] = False
+            return super().__exit__(*exc_info)
+
+    real_swap, real_save = switcher.swap_account_rows, Store.save
+    monkeypatch.setattr(switcher, "FileLock", Spy)
+    monkeypatch.setattr(switcher, "swap_account_rows", lambda *a, **k: (held.__setitem__("at_swap", held["now"]), real_swap(*a, **k))[1])
+    monkeypatch.setattr(Store, "save", lambda self, roster: (held["at_save"].append(held["now"]), real_save(self, roster))[1])
+
+    go(w, target="2")
+
+    assert held["at_swap"] is True and held["at_save"] == [True]
+
+
+def test_st_003_ac_1_a_second_kswap_waits_for_the_lock_and_changes_nothing_meanwhile(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    before = {t: dump(w.db, t) for t in ("auth_kv", "state")}
+    monkeypatch.setattr(switcher, "FileLock", lambda path: locking.FileLock(path, timeout=0.2))
+
+    with locking.FileLock(paths.lock_file()):
+        with pytest.raises(locking.LockTimeout):
+            go(w, target="2")
+
+    assert {t: dump(w.db, t) for t in ("auth_kv", "state")} == before
+
+
+# --- ST-003/AC-1: hard kills (os._exit: no finally, no except runs) at the three dangerous points -------
+# Each test shows the final state of database | slot | roster.
+
+
+def _kill_in_child(action) -> int:
+    pid = os.fork()
+    if pid == 0:
+        try:
+            action()
+        finally:
+            os._exit(0)  # the child never returns into pytest
+    _, status = os.waitpid(pid, 0)
+    return os.WEXITSTATUS(status)
+
+
+def _state(w: World):
+    roster = w.store.load()
+    slots = {n: json.loads((w.root / "credentials" / f"{a.id}.json").read_text())["rows"] for n, a in roster.accounts.items()}
+    return live_rows(w), slots, roster
+
+
+def test_st_003_ac_1_kill_before_the_commit_leaves_database_slots_and_roster_as_they_were(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    live0, slots0, roster0 = _state(w)
+    monkeypatch.setattr(kirodb, "_commit", lambda *a, **k: os._exit(9))
+
+    assert _kill_in_child(lambda: go(w, target="2")) == 9
+
+    monkeypatch.undo()
+    monkeypatch.setattr(switcher, "running_pids", lambda cli: [])
+    live1, slots1, roster1 = _state(w)  # banco = login vivo | slot 1 = login vivo | active = 1
+    assert (live1, slots1, roster1.active) == (live0, slots0, roster0.active) and roster1.active == 1
+
+
+def test_st_003_ac_1_kill_after_the_commit_before_active_is_saved_then_rotate_leaves_the_live_account(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    real_save = Store.save
+
+    def die_on_active(self, roster):
+        if roster.active == 2:
+            os._exit(9)
+        return real_save(self, roster)
+
+    monkeypatch.setattr(Store, "save", die_on_active)
+    assert _kill_in_child(lambda: go(w, target="2")) == 9
+    monkeypatch.setattr(Store, "save", real_save)
+
+    live, slots, roster = _state(w)  # banco = conta 2 | slot 1 = login antigo da conta 1 | active = 1 (velho)
+    assert live == sample_rows("b") and slots[1] == sample_rows("a").to_dict() and roster.active == 1
+    result = go(w)  # the interrupted command again, no target: it must leave account 2
+    assert result.switched is True and result.from_.number == 2 and result.to.number == 3
+    assert w.store.load().active == 3
+
+
+def test_st_003_ac_2_kill_between_the_write_back_and_the_roster_save_names_the_repair_and_add_repairs_it(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    relogin = relogin_rows("a")  # same account, new client_id: the roster must follow the slot
+    kirodb.swap_account_rows(w.db, lambda cur: relogin)
+    real_save = Store.save
+    monkeypatch.setattr(Store, "save", lambda self, roster: os._exit(9))
+    assert _kill_in_child(lambda: go(w, target="2")) == 9
+    monkeypatch.setattr(Store, "save", real_save)
+
+    live, slots, roster = _state(w)  # banco = login vivo (F2) | slot 1 = F2 | roster = F1
+    assert live == relogin and slots[1] == relogin.to_dict()
+    assert roster.accounts[1].fingerprint != relogin.fingerprint
+    with pytest.raises(StoreError, match=r"kswap add.*kswap login 1"):
+        go(w, target="2")
+    assert live_rows(w) == relogin  # the refusal changed nothing
+
+    accounts.add_account(w.store, w.cli, w.env)  # the repair the message names, while logged in to that account
+
+    assert w.store.load().accounts[1].fingerprint == relogin.fingerprint
+    assert go(w, target="2").switched is True
