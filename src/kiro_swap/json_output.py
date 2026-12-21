@@ -1,9 +1,9 @@
 """The `--json` documents of list and status (schemaVersion 1) and the error envelope.
 
-Fields only grow: never rename or remove one. `used`, `limit` and `percent` are NOT published:
-what "used" means is OQ-01 and unproven, and a published name can never be corrected. `remaining`
-and `exhausted` appear only when usage.py can state them (OQ-01 settled); no value of a slot or
-token is ever emitted.
+From the first release on, fields only grow: never rename or remove one. `used`, `limit` and
+`percent` are NOT published, deliberately and before that release (OQ-01): what "used" means is
+unproven, and a published name can never be corrected. `remaining` and `exhausted`
+appear only when usage.py can state them (OQ-01 settled); no value of a slot or token is ever emitted.
 """
 
 from __future__ import annotations
@@ -47,6 +47,8 @@ def _account_json(view: AccountView) -> dict[str, Any]:
         out["usableAt"] = view.usable_at
     if view.slot_problem is not None:
         out["slotProblem"] = view.slot_problem
+    if view.unverified:
+        out["activeUnverified"] = True
     return out
 
 

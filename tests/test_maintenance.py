@@ -204,7 +204,7 @@ def _env(bin_dir: Path) -> dict[str, str]:
 def test_st_007_ac_4_uv_tool_install_is_detected_and_upgrades_the_kiro_swap_package(tmp_path):
     bin_dir = tmp_path / "bin"
     fake_tool(bin_dir, "uv", stdout="kiro-swap v0.1.0\n- kswap\n- kiro-swap\n")
-    assert maintenance.upgrade_command(_env(bin_dir)) == ["uv", "tool", "upgrade", "kiro-swap"]
+    assert maintenance.upgrade_command(_env(bin_dir)) == [str(bin_dir / "uv"), "tool", "upgrade", "kiro-swap"]
     assert tool_calls(bin_dir, "uv") == [["tool", "list"]]  # detection only lists; it never upgrades
 
 
@@ -212,7 +212,7 @@ def test_st_007_ac_4_pipx_install_is_detected_when_uv_does_not_own_the_package(t
     bin_dir = tmp_path / "bin"
     fake_tool(bin_dir, "uv", stdout="ruff v0.5.0\n")
     fake_tool(bin_dir, "pipx", stdout="kiro-swap 0.1.0\n")
-    assert maintenance.upgrade_command(_env(bin_dir)) == ["pipx", "upgrade", "kiro-swap"]
+    assert maintenance.upgrade_command(_env(bin_dir)) == [str(bin_dir / "pipx"), "upgrade", "kiro-swap"]
     assert tool_calls(bin_dir, "pipx") == [["list", "--short"]]
 
 
@@ -249,12 +249,13 @@ def test_st_007_ac_4_run_upgrade_runs_the_detected_command_and_returns_its_exit_
 
     def runner(cmd, **kwargs):
         seen.append((list(cmd), kwargs.get("env")))
-        out = "kiro-swap v0.1.0\n" if cmd[:3] == ["uv", "tool", "list"] else ""
+        out = "kiro-swap v0.1.0\n" if cmd[1:3] == ["tool", "list"] else ""
         return subprocess.CompletedProcess(cmd, 7 if "upgrade" in cmd else 0, out, "")
 
     env = _env(bin_dir)
     assert maintenance.run_upgrade(env, runner=runner) == 7
-    assert [c for c, _ in seen] == [["uv", "tool", "list"], ["uv", "tool", "upgrade", "kiro-swap"]]
+    uv = str(bin_dir / "uv")
+    assert [c for c, _ in seen] == [[uv, "tool", "list"], [uv, "tool", "upgrade", "kiro-swap"]]
     assert all(e == env for _, e in seen)
 
 

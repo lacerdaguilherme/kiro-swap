@@ -129,7 +129,7 @@ def _account_from_json(number: int, entry: Any) -> Account:
                 raise ValidationError("alias must be text")
             values["alias"] = normalize_alias(entry["alias"])
         if "priority" in entry:
-            if not _is_int(entry["priority"]):
+            if isinstance(entry["priority"], str):  # normalize_priority reads digit text; a roster holds a number
                 raise ValidationError("priority must be a whole number")
             values["priority"] = normalize_priority(entry["priority"])
         if "threshold" in entry:

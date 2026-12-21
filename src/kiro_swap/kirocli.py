@@ -8,6 +8,7 @@ sections 2.6 and 3 (kiro-cli 3.13.0).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -16,9 +17,10 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from .exceptions import KiroCliError
+from .textsafe import is_clean
 
 CLI_NAME = "kiro-cli"
 ENV_OVERRIDE = "KSWAP_KIRO_CLI"
@@ -101,19 +103,37 @@ def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> 
     return env
 
 
-def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float, cwd: str | None = None):
+@contextlib.contextmanager
+def private_cwd() -> Iterator[str]:
+    """A fresh private (0700) directory that kswap creates and removes, to run a kiro-cli child in.
+
+    kiro-cli may load workspace config (hooks, agents, MCP) from its cwd, so no child runs in the
+    directory kswap was started in, nor in the shared temp dir where another local user could plant a `.kiro/`.
+    """
     try:
-        return subprocess.run(
-            [str(cli), *args],
-            env=dict(env),
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            check=False,
-        )
+        workdir = tempfile.mkdtemp(prefix="kswap-kiro-")
+    except OSError as exc:  # disk full, bad TMPDIR: the caller's failure path, not a traceback
+        raise KiroCliError(f"cannot create a private directory to run kiro-cli in: {exc.strerror or exc}") from None
+    try:
+        yield workdir
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float):
+    try:
+        with private_cwd() as workdir:
+            return subprocess.run(
+                [str(cli), *args],
+                env=dict(env),
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
     except subprocess.TimeoutExpired:
         raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
     except OSError as exc:
@@ -133,7 +153,9 @@ class WhoAmI:
 
 
 def _text_or_none(value: object) -> str | None:
-    return value if isinstance(value, str) else None
+    """The text, or None when it is not text or holds a control character (an e-mail with a newline or
+    an ESC is not a usable proof: the caller sees "not verifiable")."""
+    return value if isinstance(value, str) and is_clean(value) else None
 
 
 def whoami(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> WhoAmI:
@@ -211,17 +233,9 @@ def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
     """Output of `kiro-cli chat --no-interactive "/usage" --v2` (stdout + stderr, no ANSI).
 
     `chat` loads workspace config (hooks, agents, MCP) from its cwd and trusts the workspace by
-    default, so it runs in a fresh private (0700) directory that kswap creates and removes:
-    never in the shared temp dir, where another local user could plant a `.kiro/`.
+    default; `_run` runs it in a private directory (see `private_cwd`).
     """
-    try:
-        workdir = tempfile.mkdtemp(prefix="kswap-usage-")
-    except OSError as exc:  # disk full, bad TMPDIR: the caller's "reading failed" path, not a traceback
-        raise KiroCliError(f"cannot create a private directory for kiro-cli /usage: {exc.strerror or exc}") from None
-    try:
-        proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout, cwd=workdir)
-    finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+    proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout)
     if proc.returncode != 0:
         raise KiroCliError(f"kiro-cli /usage exited with {proc.returncode}")
     return strip_ansi(proc.stdout + proc.stderr)

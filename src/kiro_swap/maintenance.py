@@ -7,6 +7,7 @@ upgrade runs `uv tool upgrade` or `pipx upgrade` for the kiro-swap package.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -107,11 +108,19 @@ def purge_all(
 
 Runner = Callable[..., Any]
 
-# tool -> (command that lists what it installed, command that upgrades kiro-swap)
+# tool -> (arguments that list what it installed, arguments that upgrade kiro-swap)
 _INSTALLERS: Mapping[str, tuple[list[str], list[str]]] = {
-    "uv": (["uv", "tool", "list"], ["uv", "tool", "upgrade", PACKAGE]),
-    "pipx": (["pipx", "list", "--short"], ["pipx", "upgrade", PACKAGE]),
+    "uv": (["tool", "list"], ["tool", "upgrade", PACKAGE]),
+    "pipx": (["list", "--short"], ["upgrade", PACKAGE]),
 }
+
+
+def _find_tool(tool: str, env: Mapping[str, str]) -> str | None:
+    """The absolute path of `tool` in the absolute entries of PATH; relative and empty entries (the
+    current directory) are ignored, so a hostile checkout cannot plant its own `uv` (NFR-F5)."""
+    entries = [e for e in env.get("PATH", "").split(os.pathsep) if e and os.path.isabs(e)]
+    found = shutil.which(tool, path=os.pathsep.join(entries))
+    return os.path.abspath(found) if found else None
 
 
 def _lists_kiro_swap(probe: list[str], env: Mapping[str, str], runner: Runner) -> bool:
@@ -123,11 +132,11 @@ def _lists_kiro_swap(probe: list[str], env: Mapping[str, str], runner: Runner) -
 
 
 def upgrade_command(env: Mapping[str, str], runner: Runner = subprocess.run) -> list[str] | None:
-    """The command that upgrades kiro-swap with the tool that installed it (uv first), or None."""
-    search_path = env.get("PATH", "")
+    """The command (the tool's absolute path first) that upgrades kiro-swap with the tool that installed it (uv first), or None."""
     for tool, (probe, upgrade) in _INSTALLERS.items():
-        if shutil.which(tool, path=search_path) and _lists_kiro_swap(probe, env, runner):
-            return list(upgrade)
+        exe = _find_tool(tool, env)
+        if exe is not None and _lists_kiro_swap([exe, *probe], env, runner):
+            return [exe, *upgrade]
     return None
 
 

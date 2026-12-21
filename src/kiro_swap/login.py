@@ -39,6 +39,7 @@ from .locking import FileLock
 from .models import Account, AccountRows, normalize_alias
 from .ownership import REGION_KEY, START_URL_KEY, profile_arn, same_account, state_text
 from .store import Roster, Store
+from .textsafe import printable
 
 SCHEMA_VERSION = 1
 SCRATCH_PREFIX = "kswap-login-"
@@ -210,12 +211,13 @@ def sweep_orphans(scratch_parent: Path | None = None) -> int:
 # --- running kiro-cli ------------------------------------------------------------------------------
 
 
-def _inherit_terminal(timeout: float | None) -> InteractiveRunner:
-    """Run the command attached to the user's terminal (no capture), killing it after `timeout`."""
+def _inherit_terminal(timeout: float | None, cwd: Path) -> InteractiveRunner:
+    """Run the command attached to the user's terminal (no capture) in `cwd` (the private profile,
+    never the directory kswap was started in), killing it after `timeout`."""
 
     def run(argv: Sequence[str], env: Mapping[str, str]) -> int:
         try:
-            return subprocess.run(list(argv), env=dict(env), timeout=timeout, check=False).returncode
+            return subprocess.run(list(argv), env=dict(env), cwd=cwd, timeout=timeout, check=False).returncode
         except subprocess.TimeoutExpired:
             raise KiroCliError(f"kiro-cli login timed out after {timeout:g}s") from None
         except OSError as exc:
@@ -280,7 +282,7 @@ def _checked_slot(roster: Roster, target: Account, ident: Identity) -> Account:
         raise ConfigError(f"account {target.number} changed while logging in; nothing was changed, run login again")
     if not same_account(current, fingerprint=ident.fingerprint, email=ident.email, start_url=ident.start_url):
         raise ConfigError(
-            f"kiro-cli logged in a different account ({ident.email}) than slot {current.number}; nothing was changed"
+            f"kiro-cli logged in a different account ({printable(ident.email)}) than slot {current.number}; nothing was changed"
         )
     return current
 
@@ -326,14 +328,15 @@ def _signals_unwind() -> Iterator[None]:
 
 def _login_in_profile(
     store: Store, target: Account | None, args: list[str], cli: Path, env: Mapping[str, str],
-    runner: InteractiveRunner, parent: Path, alias: str | None,
+    runner: InteractiveRunner | None, timeout: float | None, parent: Path, alias: str | None,
 ) -> LoginResult:
     """Run the login in a new profile and record it; the profile is deleted whatever happens."""
     failed = True
     with _signals_unwind():
         profile = _new_profile(parent)
         try:
-            rows, ident = _capture(profile, [str(cli), *args], cli, env, runner)
+            run = runner if runner is not None else _inherit_terminal(timeout, profile)
+            rows, ident = _capture(profile, [str(cli), *args], cli, env, run)
             account, created = _record(store, target, ident, rows, alias)
             failed = False
         finally:
@@ -374,5 +377,4 @@ def run_login(
     target_account = _resolve_target(store, target, new_alias)
     parent = Path(scratch_parent) if scratch_parent is not None else paths.scratch_dir()
     sweep_orphans(parent)
-    runner = interactive_runner if interactive_runner is not None else _inherit_terminal(timeout)
-    return _login_in_profile(store, target_account, args, cli, env, runner, parent, new_alias)
+    return _login_in_profile(store, target_account, args, cli, env, interactive_runner, timeout, parent, new_alias)

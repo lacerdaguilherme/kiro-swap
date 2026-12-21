@@ -36,6 +36,7 @@ class LiveLogin:
     logged_in: bool
     owner: Account | None
     error: str | None = None
+    unverified: bool = False  # the owner is only the roster's active account: the login has no fingerprint to prove it
 
     @property
     def unmanaged(self) -> bool:
@@ -48,6 +49,7 @@ class AccountView:
     active: bool
     usage: Usage
     slot_problem: str | None = None  # SLOT_MISMATCH when the account's slot file cannot be read as its own
+    unverified: bool = False  # active only by the roster's marker (a login without a fingerprint)
 
     @property
     def usable_at(self) -> str | None:
@@ -90,7 +92,9 @@ def read_live(store: Store, roster: Roster, db: Path | None = None) -> LiveLogin
     """The live login and its owner: matched by fingerprint, never by the roster's own marker.
 
     A login with no fingerprint (no OIDC registration) falls back to the roster's active account,
-    but only if that account has no fingerprint either. An unreadable database means no login.
+    but only if that account has no fingerprint either; that owner is then `unverified` (kiro-cli
+    may hold another social or external-idp login than the one the roster last recorded, [A MEDIR]:
+    only tested with IdC). An unreadable database means no login.
     """
     try:
         rows = read_account_rows(paths.kiro_db() if db is None else db)
@@ -102,7 +106,9 @@ def read_live(store: Store, roster: Roster, db: Path | None = None) -> LiveLogin
     if rows.fingerprint is not None:
         return LiveLogin(True, store.slot_by_fingerprint(roster, rows.fingerprint))
     candidate = roster.accounts.get(roster.active) if roster.active is not None else None
-    return LiveLogin(True, candidate if candidate is not None and candidate.fingerprint is None else None)
+    if candidate is None or candidate.fingerprint is not None:
+        return LiveLogin(True, None)
+    return LiveLogin(True, candidate, unverified=True)
 
 
 def _read_active(acct: Account, cli: Path, env: Mapping[str, str], cache: UsageCache,
@@ -192,7 +198,8 @@ def _slot_problem(store: Store, acct: Account) -> str | None:
 def _views(store: Store, roster: Roster, live: LiveLogin, usages: Mapping[int, Usage]) -> tuple[AccountView, ...]:
     owner = live.owner.number if live.owner else None
     return tuple(
-        AccountView(roster.accounts[n], n == owner, usages[n], _slot_problem(store, roster.accounts[n]))
+        AccountView(roster.accounts[n], n == owner, usages[n], _slot_problem(store, roster.accounts[n]),
+                    unverified=n == owner and live.unverified)
         for n in sorted(roster.accounts)
     )
 
