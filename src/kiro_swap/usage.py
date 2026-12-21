@@ -1,0 +1,166 @@
+"""Credits of an account: parse kiro-cli's /usage text and cache the readings.
+
+The only /usage format seen so far (kiro-cli 3.13.0, .context/docs/references/kiro-auth.md 3.2,
+read once) is:
+
+    Estimated Usage | resets on 2027-01-01 | KIRO POWER
+    Credits (10000.00 of 10000 covered in plan), 100.0%
+    Overages: Disabled
+
+Whether the first number is credits spent or credits covered is OQ-01 and unproven, so every
+reading is returned with `semantics=SEMANTICS_UNKNOWN`: `remaining` and `exhausted` stay None.
+When OQ-01 is settled with real accounts, this is the one place that changes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import asdict, fields, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .kirocli import strip_ansi
+from .models import (
+    SEMANTICS_UNKNOWN,
+    USAGE_STALE,
+    USAGE_UNAVAILABLE,
+    USAGE_UNKNOWN,
+    Usage,
+)
+
+_NUM = r"(\d+(?:\.\d+)?)"
+_RESETS_RE = re.compile(r"resets on\s+(\d{4}-\d{2}-\d{2})")
+_PLAN_RE = re.compile(r"\|\s*(KIRO[ \w+]*?)\s*$")
+_CREDITS_RE = re.compile(rf"Credits\s*\(\s*{_NUM}\s+of\s+{_NUM}\s+covered in plan\s*\)\s*,\s*{_NUM}\s*%")
+_OVERAGES_RE = re.compile(r"Overages:\s*(\w+)")
+_HEADER_RE = re.compile(r"^\s*Estimated Usage\b.*$", re.MULTILINE)
+
+_PRIVATE_DIR = 0o700
+_PRIVATE_FILE = 0o600
+_FIELD_NAMES = {f.name for f in fields(Usage)}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_usage_text(text: str, now: str | None = None) -> Usage:
+    """Usage from /usage text; no credits line means `USAGE_UNAVAILABLE`, never an exception."""
+    fetched_at = now or _now_iso()
+    clean = strip_ansi(text).replace("\r", "")
+    credits = _CREDITS_RE.search(clean)
+    if credits is None:
+        return Usage(status=USAGE_UNAVAILABLE, fetched_at=fetched_at)
+    header = _HEADER_RE.search(clean)
+    header_line = header.group(0) if header else ""
+    resets = _RESETS_RE.search(header_line)
+    plan = _PLAN_RE.search(header_line)
+    overages = _OVERAGES_RE.search(clean)
+    used, limit, percent = (float(g) for g in credits.groups())
+    return Usage(
+        status=USAGE_UNKNOWN,
+        used=used,
+        limit=limit,
+        percent=percent,
+        plan=plan.group(1) if plan else None,
+        resets_on=resets.group(1) if resets else None,
+        overages=overages.group(1) if overages else None,
+        fetched_at=fetched_at,
+        semantics=SEMANTICS_UNKNOWN,
+    )
+
+
+def parse_timestamp(value: str | None) -> datetime | None:
+    """ISO 8601 text to an aware datetime (naive is read as UTC); None when unreadable."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def age_seconds(usage: Usage, now: datetime) -> float | None:
+    fetched = parse_timestamp(usage.fetched_at)
+    return None if fetched is None else (_utc(now) - fetched).total_seconds()
+
+
+def is_fresh(usage: Usage, ttl_seconds: float, now: datetime) -> bool:
+    """Read no more than `ttl_seconds` ago. No or future timestamp is not fresh."""
+    age = age_seconds(usage, now)
+    return age is not None and 0 <= age <= ttl_seconds
+
+
+def with_freshness(usage: Usage, ttl_seconds: float, now: datetime) -> Usage:
+    """The same reading marked `stale` when it is older than the TTL."""
+    return usage if is_fresh(usage, ttl_seconds, now) else replace(usage, status=USAGE_STALE)
+
+
+def _from_dict(raw: Any) -> Usage | None:
+    if not isinstance(raw, dict):
+        return None
+    usage = Usage(**{k: v for k, v in raw.items() if k in _FIELD_NAMES})
+    numbers = (usage.used, usage.limit, usage.percent)
+    if any(n is not None and not isinstance(n, (int, float)) for n in numbers):
+        return None
+    return usage
+
+
+class UsageCache:
+    """Readings by account fingerprint (never by slot number) in one 0600 JSON file.
+
+    The cache is disposable: an unreadable file reads as empty and is replaced on the next put.
+    ponytail: last writer wins, no lock; add one if two kswap processes refresh at once.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _load(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def get(self, fingerprint: str) -> Usage | None:
+        return _from_dict(self._load().get(fingerprint))
+
+    def put(self, fingerprint: str, usage: Usage) -> None:
+        data = self._load()
+        previous = _from_dict(data.get(fingerprint))
+        if previous is not None and _keeps_previous(previous, usage):
+            return
+        data[fingerprint] = asdict(usage)
+        self._write(data)
+
+    def _write(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(mode=_PRIVATE_DIR, parents=True, exist_ok=True)
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(tmp, flags, _PRIVATE_FILE)
+        try:
+            with os.fdopen(fd, "w") as fh:
+                json.dump(data, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+
+def _keeps_previous(previous: Usage, new: Usage) -> bool:
+    """An 'exhausted' reading stays unless the new one is provably not older (DD-15)."""
+    if previous.exhausted is not True:
+        return False
+    old, fresh = parse_timestamp(previous.fetched_at), parse_timestamp(new.fetched_at)
+    return fresh is None or (old is not None and fresh < old)

@@ -52,7 +52,7 @@ def test_st_005_ac_2_parse_known_output_extracts_every_field():
 
 
 def test_st_005_ac_2_parse_defaults_fetched_at_to_the_current_time():
-    before = datetime.now(timezone.utc)
+    before = datetime.now(timezone.utc).replace(microsecond=0)
     u = parse_usage_text(KNOWN)
     assert before <= datetime.fromisoformat(u.fetched_at) <= datetime.now(timezone.utc)
 
