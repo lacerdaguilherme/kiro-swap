@@ -65,7 +65,8 @@ def test_st_001_ac_1_atomic_write_temp_file_is_0600_before_the_rename(tmp_path, 
 
     monkeypatch.setattr(os, "replace", spy)
     fsutil.atomic_write_text(tmp_path / "f", "x")
-    assert seen == {"mode": 0o600, "same_dir": True}
+    assert seen["mode"] == 0o600  # read from the temp file's real stat at rename time
+    assert seen["same_dir"] is True
 
 
 def test_st_001_ac_1_atomic_write_opens_the_temp_file_with_mode_0600(tmp_path, monkeypatch):

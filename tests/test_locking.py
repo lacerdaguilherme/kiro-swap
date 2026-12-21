@@ -63,9 +63,11 @@ def test_st_001_ac_5_waiter_gets_the_lock_when_the_holder_lets_go(tmp_path):
     t.start()
     held.wait(2)
     threading.Timer(0.2, release.set).start()
+    start = time.monotonic()
     with FileLock(path, timeout=3.0):
-        pass
+        waited = time.monotonic() - start
     t.join()
+    assert 0.15 <= waited < 3.0  # it really waited for the holder, and then got the lock
 
 
 def test_st_001_ac_5_lock_creates_its_missing_parent_dir_0700(tmp_path):
