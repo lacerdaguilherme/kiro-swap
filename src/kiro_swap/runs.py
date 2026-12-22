@@ -11,8 +11,10 @@ login is never touched. EXPERIMENTAL, see the README:
   so that token is not lost either;
 * the account that holds the LIVE login is run on the live login, never on an isolated copy: two
   logins sharing one refresh token would race each other;
-* for as long as a run is in progress its account holds an flock (`profiles/<id>.lock`, released by the
-  kernel when the process dies), and switch, remove and auto refuse that account (`AccountBusy`);
+* for as long as a run is in progress its account holds an flock (`profiles/<id>.lock`). The child inherits
+  the descriptor, so the lock lasts as long as kiro-cli does, even if kswap is killed; the kernel releases
+  it when the last holder dies. Switch to, switch away from, remove, purge and auto refuse that account
+  (`AccountBusy`);
 * the 447 MB `runtime/` that the interactive kiro-cli unpacks is shared with the real data directory by a
   symlink, and the 209 MB `run/chat-cli-*` by a hard link (measured, see the README).
 """
@@ -20,18 +22,21 @@ login is never touched. EXPERIMENTAL, see the README:
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
+import functools
 import os
 import shutil
 import signal
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Sequence
 
 from . import kirodb, listing, paths
-from .exceptions import AccountBusy, KiroCliError, KswapError
+from .exceptions import AccountBusy, KiroCliError, KswapError, StoreError
 from .fsutil import FILE_MODE, ensure_dir
 from .kirocli import clean_env, whoami
 from .locking import FileLock
@@ -46,6 +51,8 @@ RUNTIME_NAME = "runtime"
 RUN_NAME = "run"
 BINARY_PREFIX = "chat-cli-"
 _PID_BYTES = 32
+_LOCK_TRIES = 10  # a probe (`holder`) holds the lock for microseconds: a run waits ~0.1 s at most for it
+_LOCK_WAIT = 0.01
 
 Runner = Callable[[Sequence[str], Mapping[str, str]], int]
 
@@ -76,22 +83,27 @@ def _label(account: Account) -> str:
 
 
 class RunLock:
-    """Held for as long as a run of `account` is in progress. A second run, or a switch to, a removal of or an
-    `auto` move to that account, finds it held and refuses (AccountBusy)."""
+    """Held for as long as a run of `account` is in progress. A second run, or a switch to, a switch away from,
+    a removal of or an `auto` move off that account, finds it held and refuses (AccountBusy)."""
 
     def __init__(self, account: Account) -> None:
         self.account = account
         self._fd: int | None = None
 
+    @property
+    def fd(self) -> int:
+        """The locked descriptor, to be handed to the child (`pass_fds`) so the lock outlives kswap."""
+        if self._fd is None:
+            raise KswapError("the run lock is not held")
+        return self._fd
+
     def __enter__(self) -> "RunLock":
         ensure_dir(paths.profiles_dir())
-        fd = os.open(_lock_path(self.account), os.O_RDWR | os.O_CREAT, FILE_MODE)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        fd = _open_lock(_lock_path(self.account), os.O_RDWR | os.O_CREAT)
+        if not _lock_exclusive(fd):
             pid = _read_pid(fd)
             os.close(fd)
-            raise AccountBusy(_busy_message(self.account, pid)) from None
+            raise AccountBusy(_busy_message(self.account, pid))
         os.ftruncate(fd, 0)
         os.write(fd, str(os.getpid()).encode())
         self._fd = fd
@@ -99,8 +111,30 @@ class RunLock:
 
     def __exit__(self, *exc_info: object) -> None:
         if self._fd is not None:
-            os.close(self._fd)  # closing the descriptor releases the flock
+            os.close(self._fd)  # closing the descriptor releases the flock (unless a child still holds it)
             self._fd = None
+
+
+def _open_lock(path: Path, flags: int) -> int:
+    """Open the lock file without following a symlink (NFR-S1: nothing is written through a link)."""
+    try:
+        return os.open(path, flags | os.O_NOFOLLOW, FILE_MODE)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise StoreError(f"refusing to use {path}: it is a symlink; remove it") from None
+        raise
+
+
+def _lock_exclusive(fd: int) -> bool:
+    """Take the exclusive lock, trying again for a moment: a probe in another kswap may hold it briefly."""
+    for attempt in range(_LOCK_TRIES):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if attempt < _LOCK_TRIES - 1:
+                time.sleep(_LOCK_WAIT)
+    return False
 
 
 def _read_pid(fd: int) -> int | None:
@@ -114,14 +148,16 @@ def _busy_message(account: Account, pid: int | None) -> str:
 
 
 def holder(account: Account) -> tuple[bool, int | None]:
-    """(whether a run of `account` is in progress, its PID when known). Never creates the lock file."""
+    """(whether a run of `account` is in progress, its PID when known). Never creates the lock file.
+
+    The probe takes a SHARED lock: two probes do not see each other, only a run (exclusive) is seen."""
     try:
-        fd = os.open(_lock_path(account), os.O_RDONLY)
-    except OSError:  # no lock file (or no profiles directory): nothing ever ran
+        fd = _open_lock(_lock_path(account), os.O_RDONLY)
+    except (OSError, StoreError):  # no lock file (nothing ever ran), or a symlink (no run can hold it)
         return False, None
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             return True, _read_pid(fd)
         return False, None
@@ -265,10 +301,12 @@ def _exit_code(returncode: int) -> int:
     return 128 - returncode if returncode < 0 else returncode
 
 
-def inherit_terminal(argv: Sequence[str], env: Mapping[str, str]) -> int:
-    """Run in the user's own directory attached to the terminal; wait through Ctrl-C (the child gets it too)."""
+def inherit_terminal(argv: Sequence[str], env: Mapping[str, str], *, pass_fds: Sequence[int] = ()) -> int:
+    """Run in the user's own directory attached to the terminal; wait through Ctrl-C (the child gets it too).
+
+    `pass_fds` stay open in the child: the run lock's descriptor, so a killed kswap does not free the account."""
     try:
-        child = subprocess.Popen(list(argv), env=dict(env))
+        child = subprocess.Popen(list(argv), env=dict(env), pass_fds=tuple(pass_fds))
     except OSError as exc:
         raise KiroCliError(f"cannot run kiro-cli: {exc.strerror or exc}") from None
     with _forward_signals(child):
@@ -293,14 +331,14 @@ def run_account(
     Under kswap's file lock (so a switch cannot slip in between) the run lock is taken and it is decided
     whether the account is the live login. The run lock is held until the write-back is done.
     """
-    run = runner or inherit_terminal
     with contextlib.ExitStack() as held:
         with FileLock(paths.lock_file()):
             roster = store.load()
             current = roster.accounts.get(account.number)
             if current is None or current.id != account.id:
                 raise KswapError("the accounts changed while starting; nothing was run, run the command again")
-            held.enter_context(RunLock(current))
+            lock = held.enter_context(RunLock(current))
+            run = runner or functools.partial(inherit_terminal, pass_fds=(lock.fd,))
             live = _is_live(store, roster, current)
             env = _child_env(base_env) if live else prepare_profile(store, current, cli, base_env)
         warnings: list[str] = []

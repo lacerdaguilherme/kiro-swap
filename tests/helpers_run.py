@@ -46,7 +46,7 @@ if os.path.exists(db):
         conn.commit()
     conn.close()
 with open(os.path.join(here, "calls.jsonl"), "a") as fh:
-    fh.write(json.dumps({{"argv": args, "cwd": os.getcwd(), "xdg": xdg, "no_color": os.environ.get("NO_COLOR"),
+    fh.write(json.dumps({{"pid": os.getpid(), "argv": args, "cwd": os.getcwd(), "xdg": xdg, "no_color": os.environ.get("NO_COLOR"),
                          "access_token": token and token.get("access_token"), "api_key": "KIRO_API_KEY" in os.environ}}) + "\\n")
 time.sleep(cfg.get("sleep", 0))
 sys.exit(cfg.get("rc", 0))
