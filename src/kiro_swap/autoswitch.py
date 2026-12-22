@@ -10,8 +10,10 @@ that is itself at or over its limit does not qualify. After a switch no other on
 
 A tick never raises for an expected failure: it returns an Outcome whose `exit_code` is what
 `auto --once` exits with: 0 switched (or, with --dry-run, would switch), 1 error, 2 nothing to do,
-3 blocked (cooldown, no candidate, a candidate being used by `kswap run`, the live login is not switchable). `run_loop` repeats ticks every
-`--interval` seconds until SIGINT/SIGTERM and survives a failing tick.
+3 blocked (cooldown, no candidate, a candidate or the active account being used by `kswap run`). A live login that is
+missing or owned by no managed account is an error (1). The cooldown does not hold back an exhausted account.
+`run_loop` repeats ticks every `--interval` seconds until SIGINT/SIGTERM (then it returns 0) and survives a failing
+tick; the settings (threshold, ttl, strategy) are read once, when the loop starts.
 """
 
 from __future__ import annotations

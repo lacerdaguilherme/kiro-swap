@@ -122,3 +122,10 @@ def test_a_run_starts_even_while_a_probe_holds_the_lock_for_a_moment(world):
 
     with runs.RunLock(account):
         assert runs.holder(account)[0]
+
+
+def test_the_descriptor_of_a_lock_that_is_not_held_is_not_offered(world):
+    from kiro_swap.exceptions import KswapError
+
+    with pytest.raises(KswapError, match="not held"):
+        runs.RunLock(world.store.load().accounts[2]).fd
