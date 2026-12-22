@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import paths
+from . import paths, runs
 from .exceptions import ConfigError, ValidationError
 from .locking import FileLock
 from .store import Store
@@ -23,8 +23,11 @@ PACKAGE = "kiro-swap"
 PROBE_TIMEOUT = 30
 
 # Everything kswap writes under its data root, oldest-to-newest risk first: the roster goes
-# before the slots it names, the backups last. `.lock` stays: another kswap may hold it.
-PURGE_TARGETS: tuple[str, ...] = ("sequence.json", "credentials", "unclaimed", "cache", "scratch", "settings.json", "backups")
+# before the slots it names, the backups last. `profiles` holds a copy of the login of every account that
+# `kswap run` used. `.lock` stays: another kswap may hold it.
+PURGE_TARGETS: tuple[str, ...] = (
+    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "cache", "scratch", "settings.json", "backups",
+)
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,14 @@ def _refuse_if_it_holds_the_kiro_database(targets: list[Path]) -> None:
             raise ValidationError(f"refusing to purge: the kiro-cli database {db} is inside {target}")
 
 
+def _refuse_if_a_run_is_in_progress() -> None:
+    """A run's profile is in use and its lock file must outlive it: purge waits for the run to end."""
+    pids = runs.runs_in_progress()
+    if pids:
+        who = ", ".join(f"PID {pid}" if pid else "PID unknown" for pid in pids)
+        raise ValidationError(f"refusing to purge: a `kswap run` is in progress ({who}); nothing was removed. Wait for it to end")
+
+
 def _remove(target: Path) -> None:
     """A symlink is unlinked (never its target); rmtree unlinks links inside a folder, it does not follow them."""
     if target.is_dir() and not target.is_symlink():
@@ -81,6 +92,7 @@ def purge_all(
     if not targets:
         return PurgeSummary(())
     _refuse_if_it_holds_the_kiro_database(targets)
+    _refuse_if_a_run_is_in_progress()
     if not yes:
         names = ", ".join(t.name for t in targets)
         message = (
@@ -92,7 +104,9 @@ def purge_all(
     removed: list[str] = []
     failed: list[str] = []
     with FileLock(paths.lock_file()):
-        for target in _present(store.root):  # again under the lock: another kswap may have changed it
+        now = _present(store.root)  # again under the lock: another kswap may have changed it
+        _refuse_if_a_run_is_in_progress()  # a run may have started while the question was open
+        for target in now:
             try:
                 _remove(target)
             except OSError as exc:  # keep going: the roster is probably gone already, say what is left

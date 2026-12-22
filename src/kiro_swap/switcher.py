@@ -23,13 +23,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from . import paths
+from . import paths, runs
 from .exceptions import ConfigError, EmptyLiveLogin, KiroCliError, KiroCliRunning, KswapError
 from .kirocli import WhoAmI, running_pids, whoami
 from .kirodb import SwapResult, read_account_rows, swap_account_rows
 from .locking import FileLock
 from .models import REGISTRATION_KEY, Account, AccountRows, Usage
-from .ownership import LoginIdentity, find_owner, live_identity, owner_of_live
+from .ownership import LoginIdentity, find_owner, live_identity, owner_of_live, writeback_problem
 from .store import UNCLAIMED_CAP, Roster, Store
 from .textsafe import printable
 from .strategy import (
@@ -103,7 +103,7 @@ class _Pick:
     strategy: str
 
 
-def _has_login(store: Store, account: Account) -> bool:
+def has_login(store: Store, account: Account) -> bool:
     """True when the account's slot holds a token (an unreadable slot is not switchable)."""
     try:
         return store.read_slot(account).token_type is not None
@@ -113,15 +113,16 @@ def _has_login(store: Store, account: Account) -> bool:
 
 def _choose(store: Store, roster: Roster, active: int | None, name: str, usages: Mapping[int, Usage], ttl: float, now: datetime) -> _Pick:
     accounts = [roster.accounts[n] for n in roster.sequence]
+    busy = runs.busy_accounts(roster) - {active}  # the active one is judged when the switch starts
 
     def has_credential(account: Account) -> bool:
-        return _has_login(store, account)
+        return has_login(store, account)
 
     if name == "rotate":
-        choice = rotate(accounts, active, has_credential=has_credential)
+        choice = rotate(accounts, active, has_credential=has_credential, exclude=busy)
     else:
         pick = best if name == "best" else next_available
-        choice = pick(accounts, active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl)
+        choice = pick(accounts, active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl, exclude=busy)
     return _Pick(choice.account, choice.reason, name)
 
 
@@ -154,22 +155,6 @@ def _pick(
 # --- the decision that runs inside the transaction ----------------------------------------------
 
 
-def _writeback_problem(live: AccountRows, slot: AccountRows) -> str | None:
-    """DD-5: why the live login must not overwrite the owner's slot, or None when it may."""
-    live_type = live.token_type
-    if live_type == "odic" and REGISTRATION_KEY not in live.auth_kv:
-        return "the live key set is incomplete (the device registration is missing)"
-    if live_type != slot.token_type:
-        return f"the token type differs (live {live_type}, slot {slot.token_type})"
-    live_expiry = parse_timestamp(live.expires_at)
-    if live_expiry is None:
-        return "the live token has no readable expires_at"
-    slot_expiry = parse_timestamp(slot.expires_at)
-    if slot_expiry is not None and live_expiry < slot_expiry:
-        return "the live token is older than the one in the slot (it expires earlier)"
-    return None
-
-
 class _Decision:
     """The `decide` callable of kirodb.swap_account_rows: records what it decided for the caller.
 
@@ -186,22 +171,33 @@ class _Decision:
         self.warnings: list[str] = []
 
     def __call__(self, live: AccountRows) -> AccountRows | None:
-        no_login = live.token_type is None
-        rows = self._target_rows(no_login)
-        if no_login:
+        """Nothing is written (slot, unclaimed, database) before every account involved is known to be free."""
+        if live.token_type is None:
+            rows = self._target_rows(no_login=True)
             self.reason = REASON_ACTIVATED
-        elif self.force:
-            if self._is_target(live):
-                return self._already_active(self.target)
-            self._keep_unsaved(live, rows)
-        else:
-            self.owner = self._prove_owner(live)
-            if self.owner is None:
-                self.reason = REASON_UNMANAGED
-                return None
-            if self.owner.number == self.target.number:
-                return self._already_active(self.owner)
-            self._write_back(live, self.owner, rows)
+            return rows
+        return self._forced(live) if self.force else self._proven(live)
+
+    def _forced(self, live: AccountRows) -> AccountRows | None:
+        if self._is_target(live):
+            return self._already_active(self.target)
+        leaving = owner_of_live(self.roster, live)
+        if leaving is not None:
+            runs.ensure_free(leaving)  # its `kswap run` (live mode) reads this very login
+        rows = self._target_rows(no_login=False)
+        self._keep_unsaved(live, rows)
+        return rows
+
+    def _proven(self, live: AccountRows) -> AccountRows | None:
+        self.owner = self._prove_owner(live)
+        if self.owner is None:
+            self.reason = REASON_UNMANAGED
+            return None
+        if self.owner.number == self.target.number:
+            return self._already_active(self.owner)
+        runs.ensure_free(self.owner)
+        rows = self._target_rows(no_login=False)
+        self._write_back(live, self.owner, rows)
         return rows
 
     def _prove_owner(self, live: AccountRows) -> Account | None:
@@ -216,7 +212,9 @@ class _Decision:
         self.owner = owner
         self.reason = REASON_ALREADY_ACTIVE
 
-    def _target_rows(self, no_login: bool) -> AccountRows:
+    def _target_rows(self, *, no_login: bool) -> AccountRows:
+        runs.ensure_free(self.target)  # a `kswap run` of the target is using its refresh token
+        self.warnings.extend(runs.reconcile(self.store, self.target))  # a killed run's newer token first
         rows = self.store.read_slot(self.target)
         if rows.token_type is not None:
             return rows
@@ -240,7 +238,7 @@ class _Decision:
         When that is refused the live login is about to be overwritten: unless the slot already
         holds it, it is kept in unclaimed, so the (maybe rotated) refresh token is not lost."""
         previous = self.store.read_slot(owner)
-        problem = _writeback_problem(live, previous)
+        problem = writeback_problem(live, previous)
         if problem is not None:
             self.warnings.append(f"the live login was not saved to account {owner.number}: {problem}")
             if live.auth_kv != previous.auth_kv:
@@ -367,17 +365,20 @@ def switch_to(
     running = bool(pids)
     active = _active_number(roster, live)
     if pick.account is None:
-        current = roster.accounts.get(active) if active is not None else None
-        return SwitchResult(False, current, None, pick.strategy, pick.reason, _NO_SWITCH_MESSAGES[pick.reason], tuple(warnings), running)
+        return _no_target(roster, active, pick, warnings, running)
 
     who = _whoami_or_unknown(cli, env, warnings)
     chosen, decision, reason = _perform(store, pick.account, who, seen, force, backups_keep)
     warnings.extend(decision.warnings)
-    switched = reason in (REASON_SWITCHED, REASON_ACTIVATED)
-    if switched:
+    if switched := reason in (REASON_SWITCHED, REASON_ACTIVATED):
         _warn_if_whoami_disagrees(cli, env, chosen, warnings)
     leaving = decision.owner or (roster.accounts.get(active) if reason == REASON_SWITCHED else None)
     return SwitchResult(switched, leaving, chosen, pick.strategy, reason, _message(reason, chosen), tuple(warnings), running)
+
+
+def _no_target(roster: Roster, active: int | None, pick: _Pick, warnings: list[str], running: bool) -> SwitchResult:
+    current = roster.accounts.get(active) if active is not None else None
+    return SwitchResult(False, current, None, pick.strategy, pick.reason, _NO_SWITCH_MESSAGES[pick.reason], tuple(warnings), running)
 
 
 def _warn_if_whoami_disagrees(cli, env: Mapping[str, str], target: Account, warnings: list[str]) -> None:

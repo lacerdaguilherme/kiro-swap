@@ -31,7 +31,8 @@ def test_st_007_ac_1_missing_file_gives_defaults_and_nothing_is_set(cfg):
     assert loaded.value("usage.cacheSeconds") == 300
     assert loaded.value("strategy.default") == "rotate"
     assert loaded.value("backups.keep") == 5
-    assert set(settings.KEYS) == {"usage.cacheSeconds", "strategy.default", "backups.keep"}  # only keys something reads
+    assert loaded.value("autoswitch.threshold") == 99
+    assert set(settings.KEYS) == {"usage.cacheSeconds", "strategy.default", "backups.keep", "autoswitch.threshold"}  # only keys something reads
     assert not any(settings.get(cfg, item.key).is_set for item in settings.list_settings(cfg))
     assert not cfg.exists()
 

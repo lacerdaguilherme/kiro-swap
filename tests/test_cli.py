@@ -25,6 +25,7 @@ from helpers_switch import rows_for
 
 from kiro_swap import __version__, cli, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
+from kiro_swap.models import Usage
 
 
 def live_fingerprint(w) -> str | None:
@@ -199,6 +200,19 @@ def test_st_006_ac_1_switch_strategy_best_reads_credits_before_switching(tmp_pat
     doc = got.json()
     assert got.code == 0 and (doc["strategy"], doc["to"]["number"]) == ("best", 3)
     assert calls == [sample_rows("a").fingerprint]  # asked once, while the old login was still live
+
+
+def test_bug_switch_strategy_best_still_switches_when_the_cached_readings_of_the_other_accounts_are_old(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+    cache = cli._usage_cache()
+    old = "2026-11-01T00:00:00+00:00"  # weeks past the TTL: it never gets refreshed while the account is inactive
+    for number, used in ((1, 9000.0), (2, 2000.0), (3, 500.0)):
+        cache.put(w.store.load().accounts[number].fingerprint, Usage(status="ok", used=used, limit=10000.0, percent=used / 100,
+                                                                    resets_on="2027-01-01", fetched_at=old, semantics="used"))
+
+    got = run(capsys, "switch", "--strategy", "best", "--json")
+
+    assert got.code == 0 and got.json()["to"]["number"] == 3
 
 
 def test_st_006_ac_1_switch_strategy_next_available_skips_an_exhausted_account(tmp_path, monkeypatch, capsys):
@@ -476,6 +490,41 @@ def test_st_006_ac_1_priority_sets_shows_lists_and_unsets(tmp_path, monkeypatch,
     assert w.store.load().accounts[2].priority == 0
 
 
+def test_fr13_threshold_sets_shows_lists_and_unsets_a_percent_of_credit_used(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+
+    assert run(capsys, "threshold", "2", "85").out.strip().endswith("threshold 85")
+    assert w.store.load().accounts[2].threshold == 85.0
+    assert run(capsys, "threshold", "2", "92.5").code == 0
+    assert run(capsys, "threshold", "2").out.strip() == "92.5"
+    listed = run(capsys, "threshold").out
+    assert "2  92.5  b@example.com" in listed and "1  -  a@example.com" in listed
+    assert run(capsys, "threshold", "2", "--unset").code == 0
+    assert w.store.load().accounts[2].threshold is None
+    assert run(capsys, "threshold", "2").out.strip() == "-"
+
+
+def test_fr13_threshold_refuses_values_outside_the_range_and_a_bare_unset(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+
+    for bad in ("39", "100", "abc", "-5"):
+        assert run(capsys, "threshold", "2", bad).code in (1, 2), bad
+    assert w.store.load().accounts[2].threshold is None
+    assert run(capsys, "threshold", "--unset").code == 2
+    assert run(capsys, "threshold", "1", "2", "3").code == 2
+    assert run(capsys, "list", "--unset").code == 2
+
+
+def test_fr13_config_autoswitch_threshold_defaults_to_99_and_is_bounded(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+
+    assert run(capsys, "config", "get", "autoswitch.threshold").out.strip() == "99"
+    assert run(capsys, "config", "set", "autoswitch.threshold", "90").code == 0
+    assert run(capsys, "config", "get", "autoswitch.threshold").out.strip() == "90"
+    assert run(capsys, "config", "set", "autoswitch.threshold", "100").code == 1
+    assert run(capsys, "config", "set", "autoswitch.threshold", "39").code == 1
+
+
 def test_st_006_ac_1_alias_and_priority_errors_exit_one(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
@@ -723,7 +772,7 @@ def test_st_006_ac_1_commands_that_do_not_need_kiro_cli_work_without_it(tmp_path
     cli_world(tmp_path, monkeypatch)
     monkeypatch.setenv("KSWAP_KIRO_CLI", str(tmp_path / "missing-kiro-cli"))
 
-    for argv in (["alias"], ["priority"], ["disable", "2"], ["config", "path"], ["unclaimed"], ["swap", "1", "2"]):
+    for argv in (["alias"], ["priority"], ["threshold"], ["disable", "2"], ["config", "path"], ["unclaimed"], ["swap", "1", "2"]):
         assert run(capsys, *argv).code == 0, argv
 
 
@@ -755,10 +804,9 @@ def test_st_006_ac_1_the_kiro_cli_environment_is_clean_and_resolved_by_kirocli(t
 # --- ST-006/AC-2: cross-flag validations and unsupported commands --------------------------------
 
 NOT_IMPLEMENTED = [
-    ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"], ["auto"], ["threshold"],
-    ["run"], ["rc"], ["remote-control"], ["map"], ["unmap"], ["tui"], ["watch"],
+    ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"],
+    ["rc"], ["remote-control"], ["tui"], ["watch"],
     ["--tui"], ["--watch"], ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
-    ["run", "2", "--no-share"], ["auto", "--once", "--json"],
     ["--json", "tui"],
     ["list", "--model", "x"], ["switch", "--strategy", "best", "--model", "x"], ["login", "--sso"], ["login", "--browser"],
 ]

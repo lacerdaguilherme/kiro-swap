@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import __version__, accounts, json_output, kirocli, listing, maintenance, paths, printer
+from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
 from . import settings, switcher, transfer
-from .exceptions import KswapError, ValidationError
+from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
 from .store import UNCLAIMED_CAP, Store
 from .textsafe import printable
@@ -50,11 +50,11 @@ LEGACY_FLAGS: dict[str, tuple[str, int | str]] = {
 SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
 GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
 NOT_IMPLEMENTED = frozenset({
-    "tokens", "desktop", "menubar", "import-usage", "add-token", "auto", "threshold", "run", "rc",
-    "remote-control", "map", "unmap", "tui", "watch",
+    "tokens", "desktop", "menubar", "import-usage", "add-token", "rc",
+    "remote-control", "tui", "watch",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
-FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "swap", "move", "config", "unclaimed"})
+FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
 ROOT_EXEMPT = frozenset({"help", "upgrade"})
 
 
@@ -104,6 +104,15 @@ commands:
   disable | enable ACCOUNT   take an account out of, or back into, the rotation
   alias [ACCOUNT] [NAME]     show, list or set an alias (--unset clears it)
   priority [ACCOUNT] [TIER]  show, list or set a priority (--unset resets it)
+  threshold [ACCOUNT] [PCT]  show, list or set the credit % used that makes `auto` leave the account
+                             (40-99.9; --unset clears it; default: config autoswitch.threshold)
+  auto [--once]              leave the active account when its credit passes the limit (threshold)
+                             [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]
+                             [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
+  run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);
+                             without ACCOUNT, the one mapped to this directory
+  map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
+  unmap [PATH]               drop the mapping of a directory (default: this one)
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
@@ -119,9 +128,10 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run",
 )
-_VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social")
+_VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
+           "--interval", "--cooldown", "--threshold")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -135,7 +145,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(flag, action="store_true", help=_FLAG_HELP.get(flag, "see the commands below"))
     for flag in _VALUES:
         parser.add_argument(flag, help=_FLAG_HELP.get(flag, "see the commands below"))
-    parser.add_argument("--strategy", choices=("best", "next-available"), help="switch: pick by credits instead of rotating")
+    parser.add_argument("--strategy", choices=("best", "next-available"), help="switch, auto: pick by credits instead of rotating")
     parser.add_argument("--slot", type=int, metavar="N", help="add: the number to store the account under")
     parser.add_argument("--purge", dest="purge_id", metavar="ID", help="unclaimed: delete one login")
     parser.add_argument("--model", help=argparse.SUPPRESS)  # --model, --sso and --browser are accepted only to say
@@ -145,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 _FLAG_HELP = {
-    "--json": "list, status, switch, config list/get: JSON on stdout",
+    "--json": "list, status, switch, config list/get: JSON on stdout; auto: one JSON object per line",
     "--debug": "traceback on stderr when a command fails",
     "--refresh": "list: ask kiro-cli for the active account's credits now",
     "--usable-first": "list: accounts with credits left first",
@@ -154,7 +164,7 @@ _FLAG_HELP = {
     "--yes": "answer yes to the [y/N] question of add, remove and purge",
     "--force-active": "remove: also remove the account kiro-cli is logged in to",
     "--print-secrets": "export: allow writing credentials to stdout",
-    "--unset": "alias, priority: clear the value",
+    "--unset": "alias, priority, threshold: clear the value",
     "--alias": "add, login: alias for the account",
     "--account": "export: only this account",
     "--identity-provider": "login: IAM Identity Center start URL",
@@ -162,15 +172,34 @@ _FLAG_HELP = {
     "--license": "login: kiro license (free or pro)",
     "--social": "login: google or github",
     "--use-device-flow": "login: device code instead of the browser",
+    "--once": "auto: check once and exit (0 switched, 1 error, 2 nothing to do, 3 blocked)",
+    "--dry-run": "auto: say what would be switched, change nothing",
+    "--interval": "auto: seconds between checks (default 60)",
+    "--cooldown": "auto: seconds to wait after a switch before another (default 300)",
+    "--threshold": "auto: percent of credit used that triggers a switch (40-99.9; default per account, then config)",
 }
+
+
+def split_passthrough(argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    """`kswap [--debug] run [ACCOUNT] -- ARGS`: what follows the first `--` is for kiro-cli, not for kswap."""
+    lead = 0
+    while lead < len(argv) and argv[lead] in GLOBAL_LEADING_FLAGS:
+        lead += 1
+    if lead < len(argv) and argv[lead] == "run" and "--" in argv[lead:]:
+        cut = list(argv).index("--", lead)
+        return list(argv[:cut]), list(argv[cut + 1:])
+    return list(argv), []
 
 
 def parse(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     """The parsed arguments and the translated argv; UsageError for anything unusable."""
-    translated = translate(argv)
+    own, passthrough = split_passthrough(argv)
+    translated = translate(own)
     if translated and translated[0] in NOT_IMPLEMENTED:
         raise UsageError(f"'{translated[0]}' is not implemented in this version")
-    return build_parser().parse_intermixed_args(translated), translated
+    args = build_parser().parse_intermixed_args(translated)
+    args.passthrough = tuple(passthrough)
+    return args, translated
 
 
 # --- cross-flag rules (cswap-spec 1.5) ------------------------------------------------------------------
@@ -197,9 +226,14 @@ def _config_verb(operands: list[str]) -> str:
 RULES: tuple[Rule, ...] = (
     Rule("refresh", "--refresh", "'list'", _only("list")),
     Rule("usable_first", "--usable-first", "'list'", _only("list")),
-    Rule("json", "--json", "list, status, switch and config list/get",
-         lambda c, o: c in ("list", "status", "switch") or (c == "config" and _config_verb(o) in ("list", "get"))),
-    Rule("strategy", "--strategy", "'switch' without an account", lambda c, o: c == "switch" and not o),
+    Rule("json", "--json", "list, status, switch, auto and config list/get",
+         lambda c, o: c in ("list", "status", "switch", "auto") or (c == "config" and _config_verb(o) in ("list", "get"))),
+    Rule("strategy", "--strategy", "'switch' without an account and 'auto'", lambda c, o: (c == "switch" and not o) or c == "auto"),
+    Rule("once", "--once", "'auto'", _only("auto")),
+    Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
+    Rule("interval", "--interval", "'auto'", _only("auto")),
+    Rule("cooldown", "--cooldown", "'auto'", _only("auto")),
+    Rule("threshold", "--threshold", "'auto'", _only("auto")),
     Rule("force", "--force", "'import' and 'switch ACCOUNT'", lambda c, o: c == "import" or (c == "switch" and bool(o))),
     Rule("require_idle", "--require-idle", "'switch'", _only("switch")),
     Rule("yes", "--yes", "add, remove and purge", _only("add", "remove", "purge")),
@@ -208,7 +242,7 @@ RULES: tuple[Rule, ...] = (
     Rule("alias", "--alias", "add and login", _only("add", "login")),
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
-    Rule("unset", "--unset", "alias and priority", _only("alias", "priority")),
+    Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
     Rule("identity_provider", "--identity-provider", "'login'", _only("login")),
     Rule("region", "--region", "'login'", _only("login")),
@@ -221,11 +255,12 @@ RULES: tuple[Rule, ...] = (
 OPERANDS: dict[str, tuple[int, int, str]] = {
     "list": (0, 0, ""), "status": (0, 0, ""), "switch": (0, 1, "ACCOUNT"), "add": (0, 0, ""), "login": (0, 1, "ACCOUNT"),
     "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
-    "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
+    "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
-    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "help": (0, 99, ""),
+    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
+    "run": (0, 1, "ACCOUNT"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
-NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import")
+NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
 CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
 
 
@@ -255,7 +290,7 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
     if command == "config":
         _check_config(operands)
-    if command in ("alias", "priority") and args.unset and len(operands) != 1:
+    if command in ("alias", "priority", "threshold") and args.unset and len(operands) != 1:
         raise UsageError(f"'{command} --unset' takes exactly one account")
     if command == "unclaimed" and args.purge_id == "":
         raise UsageError("'unclaimed --purge' requires a non-empty ID")
@@ -380,6 +415,93 @@ def _cmd_switch(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _auto_options(args: argparse.Namespace) -> autoswitch.Options:
+    try:
+        return autoswitch.options_from(
+            threshold=args.threshold, cooldown=args.cooldown, interval=args.interval, strategy_name=args.strategy,
+            dry_run=args.dry_run, default_strategy=str(settings.get(None, "strategy.default").value))
+    except ValidationError as exc:
+        raise UsageError(str(exc)) from None
+
+
+def _emit_outcome(args: argparse.Namespace) -> Callable[[autoswitch.Outcome], None]:
+    """One line per tick on stdout (a JSON object with --json), flushed so a pipe sees it now."""
+    def emit(outcome: autoswitch.Outcome) -> None:
+        for message in () if args.json else outcome.warnings:
+            _warn(message)
+        _out(json_output.dumps_line(outcome.to_dict()) if args.json else printable(f"{outcome.action}: {outcome.message}"))
+        sys.stdout.flush()
+
+    return emit
+
+
+def _cmd_auto(args: argparse.Namespace) -> int:
+    opts = _auto_options(args)
+    store, (cli, env) = _store(), _kiro()
+    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(),
+                             backups_keep=int(settings.get(None, "backups.keep").value))
+    emit = _emit_outcome(args)
+    if not args.once:
+        return autoswitch.run_loop(ctx, opts, emit)
+    outcome = autoswitch.run_tick(ctx, opts)
+    emit(outcome)
+    return outcome.exit_code
+
+
+def _roster_account(store: Store, target: str):
+    roster = store.load()
+    if not roster.accounts:
+        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+    return roster, store.resolve(roster, target)
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    store = _store()
+    if args.operands:
+        _, account = _roster_account(store, args.operands[0])
+    else:
+        account = _mapped_account(store, os.getcwd())
+    result = runs.run_account(store, account, args.passthrough, cli=kirocli.locate_kiro_cli(), base_env=os.environ)
+    for message in result.warnings:
+        _warn(message)
+    return result.exit_code
+
+
+def _mapped_account(store: Store, directory: str):
+    hit = pathmap.resolve(directory, pathmap.load())
+    roster = store.load()
+    account = pathmap.account_by_id(roster, hit[1]) if hit else None
+    if hit is None:
+        raise ValidationError("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map ACCOUNT`")
+    if account is None:
+        raise ValidationError(f"{printable(hit[0])} is mapped to an account that was removed; run `kswap unmap` there")
+    return account
+
+
+def _cmd_map(args: argparse.Namespace) -> int:
+    store = _store()
+    if not args.operands:
+        roster = store.load()
+        maps = pathmap.load()
+        for directory, account_id in maps.items():
+            account = pathmap.account_by_id(roster, account_id)
+            who = f"{account.number}  {account.email}" if account else "(removed account)"
+            _out(printable(f"{directory}  ->  {who}"))
+        if not maps:
+            _out("No directories are mapped.")
+        return EXIT_OK
+    _, account = _roster_account(store, args.operands[0])
+    directory = pathmap.add(args.operands[1] if len(args.operands) > 1 else os.getcwd(), account)
+    _out(printable(f"Mapped {directory} to {_label(account)}"))
+    return EXIT_OK
+
+
+def _cmd_unmap(args: argparse.Namespace) -> int:
+    directory = pathmap.remove(args.operands[0] if args.operands else os.getcwd())
+    _out("This directory was not mapped." if directory is None else printable(f"Unmapped {directory}"))
+    return EXIT_OK
+
+
 def _cmd_add(args: argparse.Namespace) -> int:
     cli, env = _kiro()
     account = accounts.add_account(_store(), cli, env, slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
@@ -424,23 +546,26 @@ def _cmd_enable(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _field_text(value: object) -> str:
+    return "-" if value is None else f"{value:g}" if isinstance(value, float) else str(value)
+
+
 def _per_account(args: argparse.Namespace, field: str, setter: Callable, reset) -> int:
-    """alias/priority: no operand lists, one shows (or resets with --unset), two set."""
+    """alias/priority/threshold: no operand lists, one shows (or resets with --unset), two set."""
     store, operands = _store(), args.operands
     roster = store.load()
     if not operands:
         for number in roster.sequence:
             account = roster.accounts[number]
-            _out(printable(f"{number}  {getattr(account, field) if getattr(account, field) is not None else '-'}  {account.email}"))
+            _out(printable(f"{number}  {_field_text(getattr(account, field))}  {account.email}"))
         return EXIT_OK
     if args.unset:
         _out(f"Reset {field} of {_label(setter(store, operands[0], reset))}")
     elif len(operands) == 1:
-        value = getattr(store.resolve(roster, operands[0]), field)
-        _out("-" if value is None else str(value))
+        _out(_field_text(getattr(store.resolve(roster, operands[0]), field)))
     else:
         account = setter(store, operands[0], operands[1])
-        _out(f"{_label(account)}: {field} {getattr(account, field)}")
+        _out(f"{_label(account)}: {field} {_field_text(getattr(account, field))}")
     return EXIT_OK
 
 
@@ -450,6 +575,10 @@ def _cmd_alias(args: argparse.Namespace) -> int:
 
 def _cmd_priority(args: argparse.Namespace) -> int:
     return _per_account(args, "priority", accounts.set_priority, DEFAULT_PRIORITY)
+
+
+def _cmd_threshold(args: argparse.Namespace) -> int:
+    return _per_account(args, "threshold", accounts.set_threshold, None)
 
 
 def _cmd_swap(args: argparse.Namespace) -> int:
@@ -549,7 +678,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }

@@ -55,3 +55,7 @@ class EmptyLiveLogin(KswapError):
 
 class KiroCliRunning(KswapError):
     """--require-idle was given and a kiro-cli process is running."""
+
+
+class AccountBusy(KswapError):
+    """A `kswap run` is in progress for the account, so it cannot be switched to or removed now."""

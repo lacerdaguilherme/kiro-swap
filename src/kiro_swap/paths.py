@@ -64,3 +64,12 @@ def settings_file() -> Path:
 
 def lock_file() -> Path:
     return data_root() / ".lock"
+
+
+def profiles_dir() -> Path:
+    """Per-account kiro-cli profiles of `kswap run` (and their run locks)."""
+    return data_root() / "profiles"
+
+
+def maps_file() -> Path:
+    return data_root() / "maps.json"

@@ -40,7 +40,8 @@ class Key:
         return "one of " + ", ".join(self.choices)
 
 
-# Only keys something reads (phase 2 adds autoswitch.*). usage.cacheSeconds: cli._ttl;
+# Only keys something reads. autoswitch.threshold: autoswitch.resolve_threshold (percent of credit used, the
+# default of accounts without their own `threshold`). usage.cacheSeconds: cli._ttl;
 # strategy.default: cli._strategy. backups.keep starts at 5 because kirodb never prunes below
 # that many backups; the switch path does not read it yet (Ruling in the TK-011 fix delivery:
 # the coordinator wires switch_to(backups_keep=...) after the merge).
@@ -48,6 +49,7 @@ KEYS: Mapping[str, Key] = {
     "usage.cacheSeconds": Key("int", 300, lo=0, hi=86400),
     "strategy.default": Key("choice", "rotate", choices=("rotate", "best", "next-available")),
     "backups.keep": Key("int", 5, lo=5, hi=100),
+    "autoswitch.threshold": Key("int", 99, lo=40, hi=99),
 }
 
 

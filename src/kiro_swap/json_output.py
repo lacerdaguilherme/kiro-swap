@@ -107,3 +107,8 @@ def error_envelope(error: BaseException | type | str, message: str) -> dict[str,
 def dumps(obj: Any) -> str:
     """Deterministic text: insertion order kept, 2-space indent, non-ASCII left readable."""
     return json.dumps(obj, indent=2, ensure_ascii=False, sort_keys=False)
+
+
+def dumps_line(obj: Any) -> str:
+    """One JSON object on one line (for streams such as `auto --json`)."""
+    return json.dumps(obj, ensure_ascii=False, sort_keys=False)

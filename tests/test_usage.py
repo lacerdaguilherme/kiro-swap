@@ -288,3 +288,38 @@ def test_st_005_ac_4_a_loose_existing_cache_dir_is_tightened(tmp_path):
     folder.chmod(0o755)
     UsageCache(folder / "usage.json").put("fp", _reading())
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+
+
+# ---- reset_passed and used_percent (strategy, auto) ----
+
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+
+from kiro_swap.usage import reset_passed, used_percent  # noqa: E402
+
+_NOW = _dt(2026, 12, 21, 12, 0, tzinfo=_tz.utc)
+
+
+def _read(used=50.0, limit=100.0, percent=None, resets_on="2027-01-01", fetched="2026-12-20T10:00:00+00:00", semantics="used"):
+    return Usage(status="ok", used=used, limit=limit, percent=percent, resets_on=resets_on, fetched_at=fetched, semantics=semantics)
+
+
+def test_reset_passed_needs_a_readable_date_that_has_arrived_after_the_reading():
+    assert not reset_passed(_read(resets_on=None), _NOW)
+    assert not reset_passed(_read(resets_on="next week"), _NOW)
+    assert not reset_passed(_read(resets_on="2027-01-01"), _NOW)
+    assert reset_passed(_read(resets_on="2026-12-21"), _NOW)
+    assert reset_passed(_read(resets_on="2026-12-21", fetched=None), _NOW)
+    assert not reset_passed(_read(resets_on="2026-12-21", fetched="2026-12-21T01:00:00+00:00"), _NOW)
+    assert not reset_passed(_read(resets_on="2026-12-21", fetched="2026-12-22T01:00:00+00:00"), _NOW)
+
+
+def test_used_percent_is_the_reading_percent_or_used_over_limit():
+    assert used_percent(_read(percent=23.1), _NOW) == 23.1
+    assert used_percent(_read(used=25.0, limit=100.0), _NOW) == 25.0
+    assert used_percent(_read(used=1.0, limit=0.0), _NOW) == 100.0
+
+
+def test_used_percent_is_zero_after_the_reset_and_unknown_without_a_proven_reading():
+    assert used_percent(_read(percent=100.0, resets_on="2026-12-20", fetched="2026-12-01T00:00:00+00:00"), _NOW) == 0.0
+    assert used_percent(_read(semantics="unknown"), _NOW) is None
+    assert used_percent(Usage(), _NOW) is None
