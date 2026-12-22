@@ -74,11 +74,13 @@ def _first(candidates: Sequence[Account], active: int | None) -> Choice:
     return Choice(target, REASON_ALREADY_ACTIVE if target.number == active else REASON_SWITCHED)
 
 
-def rotate(accounts: Sequence[Account], active: int | None, *, has_credential: CredentialCheck) -> Choice:
+def rotate(
+    accounts: Sequence[Account], active: int | None, *, has_credential: CredentialCheck, exclude: Collection[int] = ()
+) -> Choice:
     """The next enabled account with a credential, in circular order from the active one."""
     if len(accounts) < 2:
         return Choice(None, REASON_ONE_ACCOUNT)
-    eligible = _eligible(_circular(accounts, active), has_credential)
+    eligible = _eligible(_circular(accounts, active), has_credential, exclude)
     return _first(eligible, active) if eligible else Choice(None, REASON_NO_TARGET)
 
 

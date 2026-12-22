@@ -113,15 +113,16 @@ def has_login(store: Store, account: Account) -> bool:
 
 def _choose(store: Store, roster: Roster, active: int | None, name: str, usages: Mapping[int, Usage], ttl: float, now: datetime) -> _Pick:
     accounts = [roster.accounts[n] for n in roster.sequence]
+    busy = runs.busy_accounts(roster) - {active}  # the active one is judged when the switch starts
 
     def has_credential(account: Account) -> bool:
         return has_login(store, account)
 
     if name == "rotate":
-        choice = rotate(accounts, active, has_credential=has_credential)
+        choice = rotate(accounts, active, has_credential=has_credential, exclude=busy)
     else:
         pick = best if name == "best" else next_available
-        choice = pick(accounts, active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl)
+        choice = pick(accounts, active, usages, has_credential=has_credential, now=now, ttl_seconds=ttl, exclude=busy)
     return _Pick(choice.account, choice.reason, name)
 
 
@@ -170,23 +171,33 @@ class _Decision:
         self.warnings: list[str] = []
 
     def __call__(self, live: AccountRows) -> AccountRows | None:
-        no_login = live.token_type is None
-        rows = self._target_rows(no_login)
-        if no_login:
+        """Nothing is written (slot, unclaimed, database) before every account involved is known to be free."""
+        if live.token_type is None:
+            rows = self._target_rows(no_login=True)
             self.reason = REASON_ACTIVATED
-        elif self.force:
-            if self._is_target(live):
-                return self._already_active(self.target)
-            self._keep_unsaved(live, rows)
-        else:
-            self.owner = self._prove_owner(live)
-            if self.owner is None:
-                self.reason = REASON_UNMANAGED
-                return None
-            if self.owner.number == self.target.number:
-                return self._already_active(self.owner)
-            self._write_back(live, self.owner, rows)
-        runs.ensure_free(self.target)  # a `kswap run` of the target is using its refresh token
+            return rows
+        return self._forced(live) if self.force else self._proven(live)
+
+    def _forced(self, live: AccountRows) -> AccountRows | None:
+        if self._is_target(live):
+            return self._already_active(self.target)
+        leaving = owner_of_live(self.roster, live)
+        if leaving is not None:
+            runs.ensure_free(leaving)  # its `kswap run` (live mode) reads this very login
+        rows = self._target_rows(no_login=False)
+        self._keep_unsaved(live, rows)
+        return rows
+
+    def _proven(self, live: AccountRows) -> AccountRows | None:
+        self.owner = self._prove_owner(live)
+        if self.owner is None:
+            self.reason = REASON_UNMANAGED
+            return None
+        if self.owner.number == self.target.number:
+            return self._already_active(self.owner)
+        runs.ensure_free(self.owner)
+        rows = self._target_rows(no_login=False)
+        self._write_back(live, self.owner, rows)
         return rows
 
     def _prove_owner(self, live: AccountRows) -> Account | None:
@@ -201,7 +212,8 @@ class _Decision:
         self.owner = owner
         self.reason = REASON_ALREADY_ACTIVE
 
-    def _target_rows(self, no_login: bool) -> AccountRows:
+    def _target_rows(self, *, no_login: bool) -> AccountRows:
+        runs.ensure_free(self.target)  # a `kswap run` of the target is using its refresh token
         rows = self.store.read_slot(self.target)
         if rows.token_type is not None:
             return rows

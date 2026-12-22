@@ -264,11 +264,16 @@ def _tick(ctx: Context, opts: Options) -> Outcome:
 def _leave(ctx: Context, opts: Options, roster: Roster, active: Account, usages: Mapping[int, Usage],
            now: datetime, exhausted: bool, fields: dict[str, Any]) -> Outcome:
     reason = REASON_EXHAUSTED if exhausted else REASON_OVER
-    wait = _cooldown_left(ctx, opts, now)
+    wait = 0.0 if exhausted else _cooldown_left(ctx, opts, now)  # kiro-cli refuses an exhausted account: no waiting
     if wait > 0:
         return _outcome(ctx, opts, ACTION_BLOCKED, REASON_COOLDOWN,
                         f"{_label(active).capitalize()} is over its limit but the last switch was less than {opts.cooldown:g}s ago; "
                         f"{wait:.0f}s to go", **fields)
+    busy, pid = runs.holder(active)
+    if busy:  # a `kswap run` on the live login (live mode) would find it replaced under it
+        who = f" (PID {pid})" if pid else ""
+        return _outcome(ctx, opts, ACTION_BLOCKED, REASON_BUSY,
+                        f"{_label(active).capitalize()} is over its limit but has a `kswap run` in progress{who}; nothing was changed", **fields)
     choice = _choose(ctx, opts, roster, active, usages, now)
     if choice.account is None:
         return _outcome(ctx, opts, ACTION_BLOCKED, choice.reason,
