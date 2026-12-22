@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
-from . import paths
+from . import paths, runs
 from .exceptions import ConfigError, DbError, MixedTokenTypes, StoreError, ValidationError
 from .fsutil import atomic_write_text
 from .kirodb import read_account_rows, validate_rows
@@ -98,7 +98,7 @@ def _live_if_fresher(slot: AccountRows, acct: Account, kiro_db: Path) -> Account
 
 
 def _rows_to_export(store: Store, roster: Roster, acct: Account, kiro_db: Path | None) -> AccountRows:
-    slot = store.read_slot(acct)
+    slot = runs.freshest_login(acct, store.read_slot(acct))  # a killed run may have left a newer token in its profile
     if kiro_db is None or roster.active != acct.number:
         return slot
     return _live_if_fresher(slot, acct, kiro_db)

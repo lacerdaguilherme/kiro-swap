@@ -19,6 +19,8 @@ START_URL_KEY = "auth.idc.start-url"
 REGION_KEY = "auth.idc.region"
 PROFILE_KEY = "api.codewhisperer.profile"
 
+WRITEBACK_OLDER = "the live token is older than the one in the slot (it expires earlier)"
+
 LoginIdentity = tuple[str | None, str | None, str | None, str | None, str | None]
 
 
@@ -104,5 +106,5 @@ def writeback_problem(live: AccountRows, slot: AccountRows) -> str | None:
         return "the live token has no readable expires_at"
     slot_expiry = parse_timestamp(slot.expires_at)
     if slot_expiry is not None and live_expiry < slot_expiry:
-        return "the live token is older than the one in the slot (it expires earlier)"
+        return WRITEBACK_OLDER
     return None

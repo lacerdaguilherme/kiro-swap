@@ -41,7 +41,7 @@ from .fsutil import FILE_MODE, ensure_dir
 from .kirocli import clean_env, whoami
 from .locking import FileLock
 from .models import Account, AccountRows
-from .ownership import writeback_problem
+from .ownership import WRITEBACK_OLDER, writeback_problem
 from .store import Roster, Store
 from .textsafe import printable
 
@@ -216,41 +216,88 @@ def _create_database(profile_kiro: Path, cli: Path, env: Mapping[str, str]) -> P
     return db
 
 
-def _sync_login(store: Store, account: Account, db: Path, slot: AccountRows) -> None:
+def _sync_login(store: Store, account: Account, db: Path, slot: AccountRows) -> list[str]:
     """Put the slot's login in the profile, unless the profile holds a later one of the same account (a
-    killed run): that one goes to the slot instead. A login of another account is kept in unclaimed first."""
+    killed run): that one goes to the slot instead. A login the profile has and the slot cannot take (another
+    account's, or one the slot refuses) is kept in unclaimed first. Returns warnings."""
+    warnings: list[str] = []
+
+    def keep(current: AccountRows, why: str) -> None:
+        stash = store.stash_unclaimed_report(current)
+        warnings.append(f"the login in the profile of {_label(account)} {why}; it was kept in unclaimed ({stash.id})")
 
     def decide(current: AccountRows) -> AccountRows | None:
         if current.token_type is None:
             return slot
         if current.fingerprint != slot.fingerprint:
-            store.stash_unclaimed_report(current)
+            keep(current, "was another account's")
             return slot
-        if writeback_problem(current, slot) is None:
+        problem = writeback_problem(current, slot)
+        if problem is None:
             if current.auth_kv != slot.auth_kv:
                 store.write_slot(account.id, current)
             return None
+        if problem != WRITEBACK_OLDER and current.auth_kv != slot.auth_kv:
+            keep(current, f"could not be saved to the slot ({problem})")
         return slot
 
     kirodb.swap_account_rows(db, decide)
+    return warnings
 
 
-def prepare_profile(store: Store, account: Account, cli: Path, base_env: Mapping[str, str]) -> dict[str, str]:
-    """The environment to run kiro-cli as `account` in its own profile (created on first use)."""
+def prepare_profile(
+    store: Store, account: Account, cli: Path, base_env: Mapping[str, str]
+) -> tuple[dict[str, str], list[str]]:
+    """The environment to run kiro-cli as `account` in its own profile (created on first use), and warnings."""
     xdg = ensure_dir(profile_dir(account) / XDG_NAME)
     env = _child_env(base_env, xdg)
     profile_kiro = ensure_dir(xdg / "kiro-cli")
     db = _create_database(profile_kiro, cli, env)
     _share_runtime(profile_kiro, paths.kiro_data_dir())
-    _sync_login(store, account, db, store.read_slot(account))
-    return env
+    return env, _sync_login(store, account, db, store.read_slot(account))
+
+
+def _profile_db(account: Account) -> Path:
+    return profile_dir(account) / XDG_NAME / "kiro-cli" / "data.sqlite3"
+
+
+def newer_profile_login(account: Account, slot: AccountRows) -> AccountRows | None:
+    """The login in the account's profile when it is the same account's and the slot may take it (it expires
+    no earlier): what a killed run left behind. None when there is no such login, when a run is in progress
+    (the profile is then in use and the slot is what it is), or when the profile cannot be read. Read-only.
+
+    A login with no registration (social, external idp) cannot be told from another account's: never taken."""
+    db = _profile_db(account)
+    if slot.fingerprint is None or not db.is_file() or holder(account)[0]:
+        return None
+    try:
+        rows = kirodb.read_account_rows(db)
+    except KswapError:
+        return None
+    if rows.token_type is None or rows.fingerprint != slot.fingerprint or rows.auth_kv == slot.auth_kv:
+        return None
+    return rows if writeback_problem(rows, slot) is None else None
+
+
+def reconcile(store: Store, account: Account) -> list[str]:
+    """Before anything reads the account's slot (switch, auto): the newer login a killed run left in its
+    profile goes to the slot. The caller holds kswap's file lock. Returns warnings."""
+    rows = newer_profile_login(account, store.read_slot(account))
+    if rows is None:
+        return []
+    store.write_slot(account.id, rows)
+    return [f"{_label(account)}: the slot was updated from the login a `kswap run` left in its profile"]
+
+
+def freshest_login(account: Account, slot: AccountRows) -> AccountRows:
+    """`slot`, or the newer login of the account's profile (see `newer_profile_login`); writes nothing."""
+    return newer_profile_login(account, slot) or slot
 
 
 def write_back(store: Store, account: Account) -> list[str]:
     """After the run: the profile's login (maybe refreshed by kiro-cli) into the slot. Returns warnings."""
-    db = profile_dir(account) / XDG_NAME / "kiro-cli" / "data.sqlite3"
     with FileLock(paths.lock_file()):
-        rows = kirodb.read_account_rows(db)
+        rows = kirodb.read_account_rows(_profile_db(account))
         slot = store.read_slot(account)
         if rows.token_type is None or rows.auth_kv == slot.auth_kv:
             return []
@@ -258,10 +305,13 @@ def write_back(store: Store, account: Account) -> list[str]:
             stash = store.stash_unclaimed_report(rows)
             return [f"the login in the profile is no longer {_label(account)}'s; it was kept in unclaimed ({stash.id})"]
         problem = writeback_problem(rows, slot)
-        if problem is not None:
+        if problem is None:
+            store.write_slot(account.id, rows)
+            return []
+        if problem == WRITEBACK_OLDER:  # the slot moved on during the run: nothing worth keeping
             return [f"the login was not saved to account {account.number}: {problem}"]
-        store.write_slot(account.id, rows)
-    return []
+        stash = store.stash_unclaimed_report(rows)
+        return [f"the login was not saved to account {account.number}: {problem}; it was kept in unclaimed ({stash.id})"]
 
 
 def remove_profile(account: Account) -> None:
@@ -340,8 +390,7 @@ def run_account(
             lock = held.enter_context(RunLock(current))
             run = runner or functools.partial(inherit_terminal, pass_fds=(lock.fd,))
             live = _is_live(store, roster, current)
-            env = _child_env(base_env) if live else prepare_profile(store, current, cli, base_env)
-        warnings: list[str] = []
+            env, warnings = (_child_env(base_env), []) if live else prepare_profile(store, current, cli, base_env)
         try:
             code = run([str(cli), *args], env)
         finally:

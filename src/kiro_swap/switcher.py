@@ -214,6 +214,7 @@ class _Decision:
 
     def _target_rows(self, *, no_login: bool) -> AccountRows:
         runs.ensure_free(self.target)  # a `kswap run` of the target is using its refresh token
+        self.warnings.extend(runs.reconcile(self.store, self.target))  # a killed run's newer token first
         rows = self.store.read_slot(self.target)
         if rows.token_type is not None:
             return rows
