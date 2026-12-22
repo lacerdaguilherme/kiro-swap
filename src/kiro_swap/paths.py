@@ -2,7 +2,7 @@
 can point HOME, XDG_DATA_HOME and KSWAP_HOME at a temporary directory.
 
 kiro-cli keeps its database in `<data dir>/kiro-cli/data.sqlite3` with the XDG
-data dir (kiro-cli 3.13.0, .context/docs/references/kiro-auth.md).
+data dir (observed on kiro-cli 3.13.0).
 """
 
 from __future__ import annotations

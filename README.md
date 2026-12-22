@@ -96,7 +96,7 @@ Fase 2: `auto`, `threshold`, `run`, `map`/`unmap`. Fase 3: `tui`, `watch`. v2: K
 uvx --python 3.12 --with pytest-cov pytest --cov=src/kiro_swap -q
 ```
 
-Os testes usam HOME, SQLite e um kiro-cli **falsos** em diretórios temporários; nunca tocam o seu login real. O desenho está em `.context/docs/02-elaboration/cp-analysis-design.md`.
+Os testes usam HOME, SQLite e um kiro-cli **falsos** em diretórios temporários; nunca tocam o seu login real.
 
 ## Licença
 

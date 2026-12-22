@@ -2,8 +2,7 @@
 
 Every call runs with an explicit environment (see clean_env) and never logs in,
 logs out or touches the database; kswap never runs `kiro-cli logout`.
-Evidence for the commands and outputs: .context/docs/references/kiro-auth.md
-sections 2.6 and 3 (kiro-cli 3.13.0).
+The commands and outputs were observed on kiro-cli 3.13.0.
 """
 
 from __future__ import annotations
@@ -29,8 +28,8 @@ SHIM_CONTENT_MARKS = (b"shimRunner", b".kswap")
 SHIM_PEEK_BYTES = 4096
 
 # variables that would point kiro-cli at another login or database (DD-13). KIRO_DATA_DIR was
-# measured to have no effect on the database (kiro-auth.md 2.6) and stays dropped as harmless.
-# [A MEDIR] KIRO_TEST_DB_PATH: the name is in the binary (kiro-auth.md); that it moves the database
+# measured to have no effect on the database and stays dropped as harmless.
+# [A MEDIR] KIRO_TEST_DB_PATH: the name is in the binary; that it moves the database
 # is not measured, so it is dropped to be safe. KIRO_RUNTIME_DIR is likewise unmeasured and kept.
 DROPPED_ENV = (
     "KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID", "KIRO_TEST_DB_PATH",

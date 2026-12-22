@@ -1,7 +1,6 @@
 """Credits of an account: parse kiro-cli's /usage text and cache the readings.
 
-The only /usage format seen so far (kiro-cli 3.13.0, .context/docs/references/kiro-auth.md 3.2,
-read once) is:
+The only /usage format seen so far (observed on kiro-cli 3.13.0) is:
 
     Estimated Usage | resets on 2027-01-01 | KIRO POWER
     Credits (10000.00 of 10000 covered in plan), 100.0%

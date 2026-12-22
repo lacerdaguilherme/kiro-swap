@@ -1,4 +1,4 @@
-"""Read and replace the account rows of kiro-cli's SQLite (kiro-cli 3.13.0, kiro-auth.md section 1).
+"""Read and replace the account rows of kiro-cli's SQLite (kiro-cli 3.13.0).
 
 Only the rows in models.AUTH_KV_ACCOUNT_KEYS and models.STATE_ACCOUNT_KEYS are ever read or
 written. Machine rows (telemetry, history, conversations) are never touched, and the database

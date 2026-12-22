@@ -45,7 +45,7 @@ SCHEMA_VERSION = 1
 SCRATCH_PREFIX = "kswap-login-"
 PID_FILE = ".pid"
 SOCIAL_PROVIDERS = ("google", "github")
-# where kiro-cli keeps its database under its XDG data dir ([FATO] kiro-auth.md 2.6, as paths.kiro_db())
+# where kiro-cli keeps its database under its XDG data dir (as paths.kiro_db())
 _PROFILE_DB = Path("kiro-cli") / "data.sqlite3"
 # "us-east-2", "eu-west-1": a real AWS region name; `my-org-prod-1` is not one
 _REGION_NAME = re.compile(r"(?:af|ap|ca|cn|eu|il|me|mx|sa|us)-(?:gov-)?[a-z]+-\d")
