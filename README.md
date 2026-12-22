@@ -1,6 +1,6 @@
 # kiro-swap (`kswap`)
 
-**English** · [Português](README.pt-BR.md)
+**English** · [Português](https://github.com/lacerdaguilherme/kiro-swap/blob/main/README.pt-BR.md)
 
 Switch between your **personal and corporate** [kiro-cli](https://kiro.dev/cli/) accounts from the command line, with one command and no browser.
 
@@ -23,11 +23,11 @@ kiro-cli keeps its login in a SQLite file (`~/.local/share/kiro-cli/data.sqlite3
 ## Install
 
 ```bash
-uv tool install git+https://github.com/lacerdaguilherme/kiro-swap
+uv tool install kiro-swap
 kswap --version
 ```
 
-`kswap` and `kiro-swap` are the same command. With pipx: `pipx install git+https://github.com/lacerdaguilherme/kiro-swap`. To update: `kswap upgrade`.
+`kswap` and `kiro-swap` are the same command. With pipx: `pipx install kiro-swap`. To update: `kswap upgrade`. For the unreleased `main` branch: `uv tool install git+https://github.com/lacerdaguilherme/kiro-swap`.
 
 ## Quick start
 
@@ -183,4 +183,4 @@ Pull requests are welcome. Write a test that fails first, keep the suite green, 
 
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/lacerdaguilherme/kiro-swap/blob/main/LICENSE).
