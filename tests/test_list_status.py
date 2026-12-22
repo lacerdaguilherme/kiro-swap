@@ -11,6 +11,7 @@ from helpers_list import NOW, TTL, USAGE_OUT, build
 from kiro_swap import json_output, listing, printer
 from kiro_swap.exceptions import KiroCliError
 from kiro_swap.models import (
+    SEMANTICS_UNKNOWN,
     SEMANTICS_USED,
     USAGE_OK,
     USAGE_STALE,
@@ -194,18 +195,21 @@ def test_st_005_ac_1_list_json_has_schema_version_and_the_account_fields(tmp_pat
     first, second = data["accounts"]
     assert {"number", "email", "alias", "active", "disabled", "priority", "plan", "usageStatus", "usage"} <= set(first)
     assert (first["number"], first["alias"], first["active"], first["disabled"]) == (1, "work", True, False)
-    # used/limit/percent are not published until OQ-01 proves what "used" means (a name cannot be fixed later)
+    # OQ-01 settled: `used` is credits spent, so used/limit/percent are published with remaining/exhausted
     assert first["plan"] == "KIRO POWER" and first["usage"] == {
-        "resetsOn": "2027-01-01", "fetchedAt": first["usage"]["fetchedAt"]}
+        "resetsOn": "2027-01-01", "fetchedAt": first["usage"]["fetchedAt"],
+        "used": 2310.0, "limit": 10000.0, "percent": 23.1, "remaining": 7690.0, "exhausted": False}
     assert (second["usageStatus"], second["disabled"]) == ("stale", True)
     assert second["usage"]["resetsOn"] == "2027-01-01"
 
 
-def test_st_005_ac_1_json_omits_remaining_and_exhausted_while_semantics_is_unknown(tmp_path):
-    _, result = two_account_result(tmp_path)
-    for entry in json_output.list_to_json(result)["accounts"]:
-        assert "remaining" not in entry["usage"] and "exhausted" not in entry["usage"]
-        assert "usableAt" not in entry
+def test_st_005_ac_1_json_omits_remaining_and_exhausted_while_semantics_is_unknown():
+    unknown = Usage(status="ok", used=30.0, limit=100.0, percent=30.0, plan="KIRO POWER", resets_on="2027-01-01",
+                    fetched_at="2026-12-21T09:00:00+00:00", semantics=SEMANTICS_UNKNOWN)
+    result = listing.ListResult(active_number=1, unmanaged=False, accounts=(view(1, unknown, active=True),))
+    entry = json_output.list_to_json(result)["accounts"][0]
+    assert "remaining" not in entry["usage"] and "exhausted" not in entry["usage"]
+    assert entry["usage"]["used"] == 30.0 and "usableAt" not in entry
 
 
 def test_st_005_ac_1_json_shows_remaining_exhausted_and_usable_at_once_semantics_is_known():
@@ -317,7 +321,8 @@ def test_st_005_ac_1_status_json_for_the_managed_account(tmp_path):
     active = data["active"]
     assert (active["number"], active["email"], active["alias"], active["managed"]) == (1, "user1@example.com", "work", True)
     assert active["priority"] == 3 and active["plan"] == "KIRO POWER"
-    assert active["usage"]["resetsOn"] == "2027-01-01" and "used" not in active["usage"]
+    assert active["usage"]["resetsOn"] == "2027-01-01"
+    assert (active["usage"]["used"], active["usage"]["limit"]) == (2310.0, 10000.0)
     assert data["kiroCli"] == {"version": "3.13.0", "running": False, "pids": []}
     assert data["databaseIsSymlink"] is False
 
@@ -385,19 +390,17 @@ def test_st_005_ac_1_status_for_an_active_account_without_a_reading_says_so(tmp_
 # --- review fixes (TK-009) ---------------------------------------------------------------------
 
 
-def test_st_005_ac_3_json_never_publishes_used_limit_or_percent_even_when_semantics_is_known():
+def test_st_005_ac_3_json_publishes_used_limit_and_percent_with_remaining_and_exhausted():
     result = listing.ListResult(active_number=1, unmanaged=False, accounts=(view(1, known(30.0), active=True),))
     usage = json_output.list_to_json(result)["accounts"][0]["usage"]
-    assert not {"used", "limit", "percent"} & set(usage)
-    assert usage["remaining"] == 70.0 and usage["exhausted"] is False  # proven semantics keep these
+    assert (usage["used"], usage["limit"]) == (30.0, 100.0) and "percent" in usage
+    assert usage["remaining"] == 70.0 and usage["exhausted"] is False
 
 
-def test_st_005_ac_3_json_of_an_unproven_reading_has_no_used_and_no_remaining(tmp_path):
-    s = build(tmp_path, count=1, live=1)
-    entry = json_output.list_to_json(run_list(s))["accounts"][0]
-    assert not {"used", "limit", "percent", "remaining", "exhausted"} & set(entry["usage"])
-    status = json_output.status_to_json(run_status(s, tmp_path))["active"]["usage"]
-    assert not {"used", "limit", "percent", "remaining", "exhausted"} & set(status)
+def test_st_005_ac_3_json_of_an_unread_account_has_no_credit_fields():
+    result = listing.ListResult(active_number=1, unmanaged=False, accounts=(view(1, Usage(), active=True),))
+    usage = json_output.list_to_json(result)["accounts"][0]["usage"]
+    assert not {"used", "limit", "percent", "remaining", "exhausted"} & set(usage)
 
 
 def test_st_005_ac_3_text_shows_the_credit_figures_without_saying_used_or_remaining(tmp_path):

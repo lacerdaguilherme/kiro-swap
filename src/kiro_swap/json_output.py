@@ -1,9 +1,9 @@
 """The `--json` documents of list and status (schemaVersion 1) and the error envelope.
 
-From the first release on, fields only grow: never rename or remove one. `used`, `limit` and
-`percent` are NOT published, deliberately and before that release (OQ-01): what "used" means is
-unproven, and a published name can never be corrected. `remaining` and `exhausted`
-appear only when usage.py can state them (OQ-01 settled); no value of a slot or token is ever emitted.
+From the first release on, fields only grow: never rename or remove one. `used` is credits spent
+(OQ-01 settled with real accounts); `limit` is the plan's credits and `percent` is used/limit as
+kiro-cli reports it. `remaining` and `exhausted` appear only for a reading whose meaning is
+proven. No value of a slot or token is ever emitted.
 """
 
 from __future__ import annotations
@@ -22,6 +22,10 @@ def _usage_json(usage: Usage) -> dict[str, Any]:
         "resetsOn": usage.resets_on,
         "fetchedAt": usage.fetched_at,
     }
+    if usage.used is not None:
+        out["used"] = usage.used
+        out["limit"] = usage.limit
+        out["percent"] = usage.percent
     if usage.remaining is not None:
         out["remaining"] = usage.remaining
         out["exhausted"] = usage.exhausted

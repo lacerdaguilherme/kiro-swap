@@ -7,9 +7,10 @@ read once) is:
     Credits (10000.00 of 10000 covered in plan), 100.0%
     Overages: Disabled
 
-Whether the first number is credits spent or credits covered is OQ-01 and unproven, so every
-reading is returned with `semantics=SEMANTICS_UNKNOWN`: `remaining` and `exhausted` stay None.
-When OQ-01 is settled with real accounts, this is the one place that changes.
+The first number is credits USED (OQ-01 settled on 2026-12-21 with three real accounts, kiro-cli
+3.13.0): an account reading 10000.00 of 10000 got `UsageLimitReachedError` (exit 1) on
+`kiro-cli chat`, one reading 0.00 of 10000 answered (exit 0). Every parsed reading therefore
+carries `semantics=SEMANTICS_USED`; readings cached before that stay `unknown` until refreshed.
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ def parse_usage_text(text: str, now: str | None = None) -> Usage:
         resets_on=resets.group(1) if resets else None,
         overages=overages.group(1) if overages else None,
         fetched_at=fetched_at,
-        semantics=SEMANTICS_UNKNOWN,
+        semantics=SEMANTICS_USED,
     )
 
 

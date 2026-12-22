@@ -81,12 +81,12 @@ def test_st_005_ac_2_parse_keeps_credits_when_the_header_is_missing():
     assert u.plan is None and u.resets_on is None and u.overages is None
 
 
-def test_st_005_ac_3_parse_never_claims_the_meaning_of_used():
+def test_st_005_ac_3_parse_reads_the_first_number_as_credits_used():
     u = parse_usage_text(KNOWN, now=NOW_ISO)
-    assert u.semantics == SEMANTICS_UNKNOWN
-    assert u.status == USAGE_UNKNOWN
-    assert u.remaining is None
-    assert u.exhausted is None
+    assert u.semantics == SEMANTICS_USED
+    assert u.remaining == u.limit - u.used
+    spent = parse_usage_text(KNOWN.replace(str(int(u.used)), str(int(u.limit))), now=NOW_ISO)
+    assert spent.exhausted is True and spent.remaining == 0.0
 
 
 def test_st_005_ac_3_remaining_is_derived_only_when_semantics_is_proven():
@@ -227,11 +227,14 @@ def test_st_005_ac_3_non_exhausted_reading_is_always_replaced(tmp_path):
     assert cache.get("fp") == older
 
 
-def test_st_005_ac_3_unknown_semantics_readings_round_trip_unchanged(tmp_path):
+def test_st_005_ac_3_readings_round_trip_unchanged_and_old_unknown_ones_stay_unknown(tmp_path):
     cache = UsageCache(tmp_path / "usage.json")
     reading = parse_usage_text(KNOWN, now=NOW_ISO)
     cache.put("fp", reading)
-    again = cache.get("fp")
+    assert cache.get("fp").semantics == SEMANTICS_USED
+    old = Usage(status="ok", used=5.0, limit=50.0, semantics=SEMANTICS_UNKNOWN, fetched_at=NOW_ISO)
+    cache.put("old", old)
+    again = cache.get("old")
     assert again.semantics == SEMANTICS_UNKNOWN and again.remaining is None
 
 

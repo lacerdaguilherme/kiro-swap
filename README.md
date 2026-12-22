@@ -79,8 +79,9 @@ Todo no-op sai com código 0, `switched: false` e um `reason`: `already-active`,
 
 Coisas que dependem de medir o kiro-cli real e **não** foram afirmadas:
 
-- **Crédito usado ou restante.** O `/usage` foi lido uma vez e o primeiro número é ambíguo. Por isso o `--json` ainda não publica `used`, `limit` nem `percent`, e `--strategy best` fica sem efeito até isso ser provado.
-- **Sinal de crédito esgotado** (mensagem e código de saída do kiro-cli) ainda não observado; a troca automática ao esgotar fica para a fase 2.
+- **Crédito:** o primeiro número de `/usage` (`10000 / 10000`) é o **usado**. Confirmado com 3 contas reais (kiro-cli 3.13.0) e pela tela de uso do próprio Kiro (`10,000 used / 10,000 covered in plan`). `list --json` publica `used`, `limit`, `percent`, `remaining` e `exhausted`.
+- **Sinal de esgotamento (medido):** `kiro-cli chat --no-interactive` numa conta esgotada sai com **código 1** e escreve em stderr `Error: You've reached your monthly usage limit. Please return next month to continue building. ... (code -32000): {"errorType":"UsageLimitReachedError", ...}`. Conta com crédito sai com código 0. A troca automática ao esgotar (`kswap auto`) fica para a fase 2.
+- O crédito de uma conta **inativa** só se atualiza quando ela é a ativa (`list --refresh`); as outras aparecem como `stale` com a idade da última leitura.
 - Se o refresh token do kiro-cli é de uso único e se o `kiro-cli acp` aberto relê o token depois da troca.
 - Uma queda de energia entre gravar o slot e salvar `sequence.json`, quando a impressão digital muda, deixa os dois em desacordo (nada se perde); o erro diz o reparo (`kswap add` ou `kswap login N`).
 - Testado com contas IAM Identity Center. Logins Google/GitHub/external-idp (sem impressão digital) têm prova de dono mais fraca.
