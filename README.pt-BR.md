@@ -23,11 +23,11 @@ O kiro-cli guarda o login em um arquivo SQLite (`~/.local/share/kiro-cli/data.sq
 ## Instalação
 
 ```bash
-uv tool install git+https://github.com/lacerdaguilherme/kiro-swap
+uv tool install kiro-swap
 kswap --version
 ```
 
-`kswap` e `kiro-swap` são o mesmo comando. Com pipx: `pipx install git+https://github.com/lacerdaguilherme/kiro-swap`. Para atualizar: `kswap upgrade`.
+`kswap` e `kiro-swap` são o mesmo comando. Com pipx: `pipx install kiro-swap`. Para atualizar: `kswap upgrade`. Para a `main` ainda não lançada: `uv tool install git+https://github.com/lacerdaguilherme/kiro-swap`.
 
 ## Primeiros passos
 
