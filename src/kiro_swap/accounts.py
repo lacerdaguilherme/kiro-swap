@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Callable, Mapping
 
 from . import kirodb, paths, pathmap, runs
-from .exceptions import AmbiguousAccount, ConfigError, EmptyLiveLogin, KswapError, ValidationError
+from .exceptions import AmbiguousAccount, ConfigError, EmptyLiveLogin, KswapError, StoreError, ValidationError
 from .kirocli import WhoAmI, kiro_cli_version, whoami
 from .locking import FileLock
 from .models import (
@@ -306,9 +306,21 @@ def remove_account(
         runs.ensure_free(account)
         store.save(_without(current, account.number))
         store.delete_slot(account.id)
-        pathmap.forget_account(account)
-        runs.remove_profile(account)
+        _clean_leftovers(account, label)
     return account
+
+
+def _clean_leftovers(account: Account, label: str) -> None:
+    """The mappings and the profile (a copy of the login) of a removed account. Both steps always run, so a
+    maps.json that cannot be read does not leave the profile behind; whatever failed is reported."""
+    problems = []
+    for step in (pathmap.forget_account, runs.remove_profile):
+        try:
+            step(account)
+        except (KswapError, OSError) as exc:
+            problems.append(printable(str(exc)))
+    if problems:
+        raise StoreError(f"{label} was removed, but cleaning up after it failed: {'; '.join(problems)}")
 
 
 def _without(roster: Roster, number: int) -> Roster:

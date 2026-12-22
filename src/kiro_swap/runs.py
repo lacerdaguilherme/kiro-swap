@@ -147,12 +147,11 @@ def _busy_message(account: Account, pid: int | None) -> str:
     return f"{_label(account)} has a `kswap run` in progress{who}; nothing was changed. Wait for it to end"
 
 
-def holder(account: Account) -> tuple[bool, int | None]:
-    """(whether a run of `account` is in progress, its PID when known). Never creates the lock file.
-
-    The probe takes a SHARED lock: two probes do not see each other, only a run (exclusive) is seen."""
+def _probe(lock: Path) -> tuple[bool, int | None]:
+    """(whether a run holds `lock`, its PID when known). The probe takes a SHARED lock: two probes do not
+    see each other, only a run (exclusive) is seen."""
     try:
-        fd = _open_lock(_lock_path(account), os.O_RDONLY)
+        fd = _open_lock(lock, os.O_RDONLY)
     except (OSError, StoreError):  # no lock file (nothing ever ran), or a symlink (no run can hold it)
         return False, None
     try:
@@ -163,6 +162,18 @@ def holder(account: Account) -> tuple[bool, int | None]:
         return False, None
     finally:
         os.close(fd)
+
+
+def holder(account: Account) -> tuple[bool, int | None]:
+    """(whether a run of `account` is in progress, its PID when known). Never creates the lock file."""
+    return _probe(_lock_path(account))
+
+
+def runs_in_progress() -> list[int | None]:
+    """The PID (None when unknown) of every run in progress, whichever account: found by its lock file, so
+    it works even when the roster cannot be read."""
+    locks = sorted(paths.profiles_dir().glob(f"*{LOCK_SUFFIX}"))
+    return [pid for busy, pid in map(_probe, locks) if busy]
 
 
 def ensure_free(account: Account) -> None:
@@ -315,11 +326,21 @@ def write_back(store: Store, account: Account) -> list[str]:
 
 
 def remove_profile(account: Account) -> None:
-    """Delete the account's profile and lock file (a symlink inside is unlinked, never followed)."""
+    """Delete the account's profile and lock file (a symlink inside is unlinked, never followed).
+
+    The profile holds a copy of the login: a failure to delete it is raised (StoreError), not hidden."""
     profile = profile_dir(account)
+    failures: list[str] = []
+
+    def note(func: Callable, path: str, exc: BaseException) -> None:
+        if not isinstance(exc, FileNotFoundError):  # already gone is what we want
+            failures.append(printable(getattr(exc, "strerror", None) or type(exc).__name__))
+
     if not profile.is_symlink():
-        shutil.rmtree(profile, ignore_errors=True)
+        shutil.rmtree(profile, onexc=note)
     _lock_path(account).unlink(missing_ok=True)
+    if failures:
+        raise StoreError(f"could not delete the profile of {_label(account)} ({failures[0]}); delete {profile} by hand")
 
 
 # --- running -----------------------------------------------------------------------------------------------
