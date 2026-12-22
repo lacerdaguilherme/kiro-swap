@@ -8,7 +8,7 @@ O `kswap` guarda os logins de várias contas do kiro-cli e troca a ativa quando 
 
 É inspirado no [**cswap**](https://github.com/realiti4/claude-swap) (claude-swap), o alternador de contas do Claude Code: o `kswap` segue os nomes de comandos e as flags dele, aplicados ao kiro-cli. Também aproveita o que o [Jahir575/kiro-swap](https://github.com/Jahir575/kiro-swap) e o [jjshoe/kiro-account-switcher](https://github.com/jjshoe/kiro-account-switcher) descobriram sobre onde o kiro-cli guarda o login. Nenhum código foi copiado deles.
 
-> **Estado: alfa (0.2.0).** A fase 1 (troca) foi testada com contas reais de AWS IAM Identity Center, no Linux. A fase 2 traz `threshold`, `auto` e os experimentais `run`/`map`/`unmap`: tem testes automáticos com um kiro-cli falso, e o que não deu para provar sem uma conta real está marcado **[A MEDIR]** na seção [Experimental](#experimental-run-map-e-unmap). Veja as [Limitações](#limitações) e a [lista de tarefas](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+> **Estado: alfa (0.2.1).** A fase 1 (troca) foi testada com contas reais de AWS IAM Identity Center, no Linux. A fase 2 traz `threshold`, `auto` e os experimentais `run`/`map`/`unmap`: tem testes automáticos com um kiro-cli falso, e o que não deu para provar sem uma conta real está marcado **[A MEDIR]** na seção [Experimental](#experimental-run-map-e-unmap). Veja as [Limitações](#limitações) e a [lista de tarefas](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## Como funciona
 
