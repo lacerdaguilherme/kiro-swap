@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping, Sequence
 
 from . import kirodb, listing, paths
-from .exceptions import AccountBusy, KiroCliError, KswapError, StoreError
+from .exceptions import AccountBusy, ConfigError, KiroCliError, KswapError, StoreError
 from .fsutil import FILE_MODE, ensure_dir
 from .kirocli import clean_env, whoami
 from .locking import FileLock
@@ -259,13 +259,18 @@ def _sync_login(store: Store, account: Account, db: Path, slot: AccountRows) -> 
 def prepare_profile(
     store: Store, account: Account, cli: Path, base_env: Mapping[str, str]
 ) -> tuple[dict[str, str], list[str]]:
-    """The environment to run kiro-cli as `account` in its own profile (created on first use), and warnings."""
+    """The environment to run kiro-cli as `account` in its own profile (created on first use), and warnings.
+
+    An account whose slot holds no login is refused, as `switch` does, before anything is created."""
+    slot = store.read_slot(account)
+    if slot.token_type is None:
+        raise ConfigError(f"account {account.number} has no stored login")
     xdg = ensure_dir(profile_dir(account) / XDG_NAME)
     env = _child_env(base_env, xdg)
     profile_kiro = ensure_dir(xdg / "kiro-cli")
     db = _create_database(profile_kiro, cli, env)
     _share_runtime(profile_kiro, paths.kiro_data_dir())
-    return env, _sync_login(store, account, db, store.read_slot(account))
+    return env, _sync_login(store, account, db, slot)
 
 
 def _profile_db(account: Account) -> Path:
