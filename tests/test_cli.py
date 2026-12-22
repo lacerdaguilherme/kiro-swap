@@ -490,6 +490,41 @@ def test_st_006_ac_1_priority_sets_shows_lists_and_unsets(tmp_path, monkeypatch,
     assert w.store.load().accounts[2].priority == 0
 
 
+def test_fr13_threshold_sets_shows_lists_and_unsets_a_percent_of_credit_used(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+
+    assert run(capsys, "threshold", "2", "85").out.strip().endswith("threshold 85")
+    assert w.store.load().accounts[2].threshold == 85.0
+    assert run(capsys, "threshold", "2", "92.5").code == 0
+    assert run(capsys, "threshold", "2").out.strip() == "92.5"
+    listed = run(capsys, "threshold").out
+    assert "2  92.5  b@example.com" in listed and "1  -  a@example.com" in listed
+    assert run(capsys, "threshold", "2", "--unset").code == 0
+    assert w.store.load().accounts[2].threshold is None
+    assert run(capsys, "threshold", "2").out.strip() == "-"
+
+
+def test_fr13_threshold_refuses_values_outside_the_range_and_a_bare_unset(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+
+    for bad in ("39", "100", "abc", "-5"):
+        assert run(capsys, "threshold", "2", bad).code in (1, 2), bad
+    assert w.store.load().accounts[2].threshold is None
+    assert run(capsys, "threshold", "--unset").code == 2
+    assert run(capsys, "threshold", "1", "2", "3").code == 2
+    assert run(capsys, "list", "--unset").code == 2
+
+
+def test_fr13_config_autoswitch_threshold_defaults_to_99_and_is_bounded(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+
+    assert run(capsys, "config", "get", "autoswitch.threshold").out.strip() == "99"
+    assert run(capsys, "config", "set", "autoswitch.threshold", "90").code == 0
+    assert run(capsys, "config", "get", "autoswitch.threshold").out.strip() == "90"
+    assert run(capsys, "config", "set", "autoswitch.threshold", "100").code == 1
+    assert run(capsys, "config", "set", "autoswitch.threshold", "39").code == 1
+
+
 def test_st_006_ac_1_alias_and_priority_errors_exit_one(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
@@ -737,7 +772,7 @@ def test_st_006_ac_1_commands_that_do_not_need_kiro_cli_work_without_it(tmp_path
     cli_world(tmp_path, monkeypatch)
     monkeypatch.setenv("KSWAP_KIRO_CLI", str(tmp_path / "missing-kiro-cli"))
 
-    for argv in (["alias"], ["priority"], ["disable", "2"], ["config", "path"], ["unclaimed"], ["swap", "1", "2"]):
+    for argv in (["alias"], ["priority"], ["threshold"], ["disable", "2"], ["config", "path"], ["unclaimed"], ["swap", "1", "2"]):
         assert run(capsys, *argv).code == 0, argv
 
 
@@ -769,7 +804,7 @@ def test_st_006_ac_1_the_kiro_cli_environment_is_clean_and_resolved_by_kirocli(t
 # --- ST-006/AC-2: cross-flag validations and unsupported commands --------------------------------
 
 NOT_IMPLEMENTED = [
-    ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"], ["auto"], ["threshold"],
+    ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"], ["auto"],
     ["run"], ["rc"], ["remote-control"], ["map"], ["unmap"], ["tui"], ["watch"],
     ["--tui"], ["--watch"], ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
     ["run", "2", "--no-share"], ["auto", "--once", "--json"],

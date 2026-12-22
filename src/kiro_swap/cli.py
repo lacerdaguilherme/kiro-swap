@@ -50,11 +50,11 @@ LEGACY_FLAGS: dict[str, tuple[str, int | str]] = {
 SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
 GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
 NOT_IMPLEMENTED = frozenset({
-    "tokens", "desktop", "menubar", "import-usage", "add-token", "auto", "threshold", "run", "rc",
+    "tokens", "desktop", "menubar", "import-usage", "add-token", "auto", "run", "rc",
     "remote-control", "map", "unmap", "tui", "watch",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
-FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "swap", "move", "config", "unclaimed"})
+FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
 ROOT_EXEMPT = frozenset({"help", "upgrade"})
 
 
@@ -104,6 +104,8 @@ commands:
   disable | enable ACCOUNT   take an account out of, or back into, the rotation
   alias [ACCOUNT] [NAME]     show, list or set an alias (--unset clears it)
   priority [ACCOUNT] [TIER]  show, list or set a priority (--unset resets it)
+  threshold [ACCOUNT] [PCT]  show, list or set the credit % used that makes `auto` leave the account
+                             (40-99.9; --unset clears it; default: config autoswitch.threshold)
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
@@ -154,7 +156,7 @@ _FLAG_HELP = {
     "--yes": "answer yes to the [y/N] question of add, remove and purge",
     "--force-active": "remove: also remove the account kiro-cli is logged in to",
     "--print-secrets": "export: allow writing credentials to stdout",
-    "--unset": "alias, priority: clear the value",
+    "--unset": "alias, priority, threshold: clear the value",
     "--alias": "add, login: alias for the account",
     "--account": "export: only this account",
     "--identity-provider": "login: IAM Identity Center start URL",
@@ -208,7 +210,7 @@ RULES: tuple[Rule, ...] = (
     Rule("alias", "--alias", "add and login", _only("add", "login")),
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
-    Rule("unset", "--unset", "alias and priority", _only("alias", "priority")),
+    Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
     Rule("identity_provider", "--identity-provider", "'login'", _only("login")),
     Rule("region", "--region", "'login'", _only("login")),
@@ -221,7 +223,7 @@ RULES: tuple[Rule, ...] = (
 OPERANDS: dict[str, tuple[int, int, str]] = {
     "list": (0, 0, ""), "status": (0, 0, ""), "switch": (0, 1, "ACCOUNT"), "add": (0, 0, ""), "login": (0, 1, "ACCOUNT"),
     "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
-    "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
+    "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
     "purge": (0, 0, ""), "upgrade": (0, 0, ""), "help": (0, 99, ""),
 }
@@ -255,7 +257,7 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
     if command == "config":
         _check_config(operands)
-    if command in ("alias", "priority") and args.unset and len(operands) != 1:
+    if command in ("alias", "priority", "threshold") and args.unset and len(operands) != 1:
         raise UsageError(f"'{command} --unset' takes exactly one account")
     if command == "unclaimed" and args.purge_id == "":
         raise UsageError("'unclaimed --purge' requires a non-empty ID")
@@ -424,23 +426,26 @@ def _cmd_enable(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _field_text(value: object) -> str:
+    return "-" if value is None else f"{value:g}" if isinstance(value, float) else str(value)
+
+
 def _per_account(args: argparse.Namespace, field: str, setter: Callable, reset) -> int:
-    """alias/priority: no operand lists, one shows (or resets with --unset), two set."""
+    """alias/priority/threshold: no operand lists, one shows (or resets with --unset), two set."""
     store, operands = _store(), args.operands
     roster = store.load()
     if not operands:
         for number in roster.sequence:
             account = roster.accounts[number]
-            _out(printable(f"{number}  {getattr(account, field) if getattr(account, field) is not None else '-'}  {account.email}"))
+            _out(printable(f"{number}  {_field_text(getattr(account, field))}  {account.email}"))
         return EXIT_OK
     if args.unset:
         _out(f"Reset {field} of {_label(setter(store, operands[0], reset))}")
     elif len(operands) == 1:
-        value = getattr(store.resolve(roster, operands[0]), field)
-        _out("-" if value is None else str(value))
+        _out(_field_text(getattr(store.resolve(roster, operands[0]), field)))
     else:
         account = setter(store, operands[0], operands[1])
-        _out(f"{_label(account)}: {field} {getattr(account, field)}")
+        _out(f"{_label(account)}: {field} {_field_text(getattr(account, field))}")
     return EXIT_OK
 
 
@@ -450,6 +455,10 @@ def _cmd_alias(args: argparse.Namespace) -> int:
 
 def _cmd_priority(args: argparse.Namespace) -> int:
     return _per_account(args, "priority", accounts.set_priority, DEFAULT_PRIORITY)
+
+
+def _cmd_threshold(args: argparse.Namespace) -> int:
+    return _per_account(args, "threshold", accounts.set_threshold, None)
 
 
 def _cmd_swap(args: argparse.Namespace) -> int:
@@ -549,7 +558,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }
