@@ -1,103 +1,146 @@
 # kiro-swap (`kswap`)
 
-Troca de conta do **kiro-cli** pela linha de comando, no estilo do [`cswap`](https://github.com/realiti4/claude-swap) (claude-swap) para o Claude Code.
+**English** · [Português](README.pt-BR.md)
 
-Você registra várias contas uma vez. Depois, `kswap switch` troca o login ativo do kiro-cli, sem abrir o kiro-cli e sem navegador, para que outra ferramenta (Claude Code, Claude Desktop, um script, uma IDE) passe a gastar os créditos da outra conta.
+Switch between your **personal and corporate** [kiro-cli](https://kiro.dev/cli/) accounts from the command line, with one command and no browser.
 
-> Estado: **v0.1 em desenvolvimento**. Cobre o kiro-cli com contas de **IAM Identity Center (SSO)**. Ainda não cobre o Kiro IDE (previsto para a v2) nem o Kiro Crew (v3). Veja [O que ainda não existe](#o-que-ainda-não-existe).
+`kswap` keeps the logins of several kiro-cli accounts and swaps the active one on demand. Other tools (Claude Code, Claude Desktop, scripts, an IDE) can keep using `kiro-cli` while already logged in; when one account runs out of credits you run `kswap switch` and the next call spends the credits of another account.
 
-## Como funciona
+It is inspired by [**cswap**](https://github.com/realiti4/claude-swap) (claude-swap), the account switcher for Claude Code: `kswap` follows its command names and flags, applied to kiro-cli. It also draws on [Jahir575/kiro-swap](https://github.com/Jahir575/kiro-swap) and [jjshoe/kiro-account-switcher](https://github.com/jjshoe/kiro-account-switcher) for what they learned about where kiro-cli stores its login. No code was copied from any of them.
 
-O kiro-cli guarda o login em um SQLite (`~/.local/share/kiro-cli/data.sqlite3`). O `kswap` guarda uma cópia das linhas de login de cada conta e, ao trocar, **troca só essas linhas**, dentro de uma transação, e confere a leitura de volta antes de confirmar. Nada de shim, variável `KIRO_API_KEY` nem symlink do banco.
+> **Status: alpha (0.1.0.dev0).** Phase 1 is done and was tested with real AWS IAM Identity Center accounts on Linux. See [Limitations](#limitations) and the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
-- O login vivo é salvo de volta no slot da conta dona **antes** de ser trocado (o kiro-cli renova o token sozinho; sem isso você perderia o token novo). A dona só é gravada se foi provada (impressão digital do `client_id` ou e-mail + start URL) e se o token não é mais velho que o do slot.
-- Sem dona provada, nada muda (`unmanaged-account`). Com `--force`, o login vivo é guardado em `unclaimed` em vez de se perder.
-- Uma cópia do banco inteiro é feita antes de cada troca (ver [Segurança](#segurança)).
+## How it works
 
-## Instalação
+kiro-cli keeps its login in a SQLite file (`~/.local/share/kiro-cli/data.sqlite3`). `kswap` saves a copy of the account rows of each login and, when you switch, replaces **only those rows**, inside one transaction, and reads them back before committing. The live login is written back to its own slot first (kiro-cli refreshes tokens by itself, so otherwise you would lose the new one). If the live login belongs to no saved account, it is parked in `kswap unclaimed` instead of being overwritten silently. There is no shim, no `KIRO_API_KEY` and no symlinked database.
 
-Requer Python 3.12+ e [uv](https://docs.astral.sh/uv/).
+## Requirements
+
+- Linux, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) (or pipx).
+- kiro-cli installed and on your `PATH` (tested with 3.13.0).
+- See [Platforms](#platforms) for macOS and Windows.
+
+## Install
 
 ```bash
 uv tool install git+https://github.com/lacerdaguilherme/kiro-swap
 kswap --version
 ```
 
-Os comandos `kswap` e `kiro-swap` são equivalentes. Para atualizar: `kswap upgrade`.
+`kswap` and `kiro-swap` are the same command. With pipx: `pipx install git+https://github.com/lacerdaguilherme/kiro-swap`. To update: `kswap upgrade`.
 
-## Uso rápido
+## Quick start
+
+1. **Register the account you are logged in with.** Log in the normal way, then save it:
+
+   ```bash
+   kiro-cli login
+   kswap add --alias work
+   ```
+
+2. **Add the other accounts** without touching the live login. `kswap login` runs kiro-cli in a temporary profile and saves the result:
+
+   ```bash
+   kswap login --identity-provider https://YOUR-ORG.awsapps.com/start --region us-east-2 --alias personal
+   ```
+
+   > Your browser reuses the AWS session that is already open, so it may log into the same user again. Add `--use-device-flow`, open the URL kiro-cli gives you in a **private window or another browser profile**, and sign in as the other user. Do one login at a time.
+
+3. **List and switch:**
+
+   ```bash
+   kswap list                     # accounts, credits and which one is active
+   kswap switch personal          # by alias, number or e-mail
+   kswap switch                   # rotate to the next account
+   kswap switch --strategy best   # the account with the most credits left
+   kswap status                   # the live login, its account and kiro-cli facts
+   ```
+
+   The credits of an account that is not active show as `stale` (the last reading). They refresh while the account is active (`kswap list --refresh`).
+
+## Ways to use it
+
+**By hand.** `kswap list`, `kswap switch N`. Rename an alias any time with `kswap alias N new-name`.
+
+**From scripts and agents.** Add `--json` to `list`, `status` and `switch`. The output has `schemaVersion: 1`; errors look like `{"schemaVersion":1,"error":{"type":"...","message":"..."}}`. Exit codes: `0` ok (no-ops included, with `switched:false` and a `reason`), `1` error, `2` bad usage, `130` Ctrl-C.
+
+**When credits run out.** On kiro-cli 3.13.0, `kiro-cli chat --no-interactive` on an exhausted account exits with code `1` and prints `You've reached your monthly usage limit ... UsageLimitReachedError`. Today you react to that yourself; `kswap run` and `kswap auto` (phase 2) will do it for you.
 
 ```bash
-kiro-cli login                # faça o login normal da conta 1
-kswap add --alias trabalho    # registra o login vivo como conta 1
-
-kswap login --identity-provider https://d-xxxxxxxxxx.awsapps.com/start --region us-east-1 --alias pessoal
-                              # loga a conta 2 em um perfil temporário, SEM mexer no login vivo
-
-kswap list                    # contas, créditos e qual está ativa
-kswap switch pessoal          # troca por alias, número ou e-mail
-kswap switch                  # rotaciona para a próxima conta
-kswap switch --strategy best  # escolhe pela maior reserva de crédito (veja Limitações)
-kswap status                  # login vivo, conta dona, versão do kiro-cli
+# switch to the account with the most credits left, then call kiro-cli again
+kswap switch --strategy best --json
 ```
 
-Para agentes: `list --json`, `status --json` e `switch --json` devolvem objetos com `schemaVersion: 1`. Erros com `--json` saem como `{"schemaVersion":1,"error":{"type":"...","message":"..."}}`.
+**Move accounts to another machine.** `kswap export file.json` and `kswap import file.json` (credentials in plain text, mode 0600; `export -` needs `--print-secrets`).
 
-## Comandos
+### Commands
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `list` (`ls`) | Contas, créditos e a ativa. `--refresh` lê o crédito agora; `--usable-first` reordena |
-| `status` | O login vivo, a conta dona e dados do kiro-cli |
-| `switch [CONTA]` | Troca o login. Sem conta: rotaciona, ou usa `--strategy best\|next-available` |
-| `add` | Salva o login vivo como conta (repetir atualiza e preserva alias, prioridade etc.) |
-| `login [CONTA]` | Faz o login em perfil temporário e grava o slot, sem tocar no login vivo |
-| `remove` (`rm`) | Apaga a conta e o login guardado (`--yes`; a conta logada pede `--force-active`) |
-| `disable` / `enable` | Tira ou devolve a conta da rotação (continua válida como alvo explícito) |
-| `alias`, `priority` | Alias (minúsculo, não numérico) e prioridade 0–1000 |
-| `swap A B`, `move CONTA N` | Troca os números (uma escrita atômica de `sequence.json`) |
-| `config` | `list`, `get`, `set`, `unset`, `path` do `settings.json` |
-| `export` / `import` | Move contas entre máquinas. `export -` exige `--print-secrets` |
-| `unclaimed` | Logins que nenhuma conta possuía quando foram substituídos (`--purge ID`) |
-| `purge` | Apaga tudo que o kswap guarda (o login do kiro-cli não é tocado) |
-| `upgrade` | Atualiza com o `uv tool` ou `pipx` que instalou |
+| `list` (`ls`) | Accounts, credits, active one. `--refresh` reads credits now; `--usable-first` reorders |
+| `status` | Live login, owning account, kiro-cli facts |
+| `switch [ACCOUNT]` | Switch the login. No account: rotate, or `--strategy best\|next-available`. `--require-idle` refuses while kiro-cli runs; `--force` skips the write-back of the live login |
+| `add` | Save the live login as an account (running it again refreshes it, keeping alias and priority) |
+| `login [ACCOUNT]` | Log in through kiro-cli without touching the live login (`--identity-provider`, `--region`, `--license`, `--social`, `--use-device-flow`, `--alias`) |
+| `remove` (`rm`) | Delete an account and its saved login (`--yes`; the active one needs `--force-active`) |
+| `disable` / `enable` | Take an account out of, or back into, the rotation |
+| `alias`, `priority` | Alias (lowercase, not numeric) and priority 0-1000 |
+| `swap A B`, `move ACCOUNT N` | Renumber accounts |
+| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep` |
+| `export` / `import` | Move accounts between machines |
+| `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
+| `purge` | Delete everything kswap stores (the kiro-cli login stays) |
+| `upgrade` | Upgrade with the tool that installed it |
 
-`CONTA` é número, alias ou e-mail. As grafias do cswap (`--switch`, `--list`, `--add-account`, `--remove-account`...) também funcionam. Códigos de saída: `0` sucesso (inclui no-op com `reason`), `1` erro, `2` uso inválido, `130` Ctrl-C.
+`ACCOUNT` is a number, an alias or an e-mail. The cswap spellings `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` and `--remove-account N` also work.
 
-Todo no-op sai com código 0, `switched: false` e um `reason`: `already-active`, `only-one-account`, `no-valid-target`, `candidates-exhausted`, `unmanaged-account`.
+kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`.
 
-## Segurança
+## Platforms
 
-- Os logins ficam em **texto puro** em `~/.local/share/kiro-swap/credentials/` (arquivos 0600, diretórios 0700), como o próprio kiro-cli faz com o banco dele. Não há cifra na v0.1.
-- **Os backups guardam o banco inteiro do kiro-cli**, não só o login: tokens, inclusive de contas que você já removeu, e o histórico de conversas. Ficam em `backups/` (0600), no mínimo as 5 últimas. `kswap purge` apaga tudo. Trate essa pasta como credencial.
-- O kswap nunca imprime token, refresh token nem segredo de cliente, nem em `--debug`. O `export -` só escreve credenciais no terminal com `--print-secrets`.
-- Se o `data.sqlite3` do kiro-cli for um **symlink**, o kswap lê, mas recusa escrever e mostra o comando exato para transformá-lo em arquivo real.
-- Se o kiro-cli estiver aberto durante a troca, o kswap avisa com os PIDs (`--require-idle` recusa). Se um kiro-cli em execução passa a usar a conta nova **não foi medido**.
-- Roda como root só dentro de container.
+| Platform | Status |
+|---|---|
+| **Linux** | Supported. Developed and tested on Ubuntu with Python 3.12 and kiro-cli 3.13.0. |
+| **macOS** | **Not tested.** kswap assumes kiro-cli keeps its data in `~/.local/share/kiro-cli`; whether that holds on macOS was not checked. It also reads `/proc` to find a running kiro-cli, and macOS has none, so that warning would not work. |
+| **Windows** | **Does not run.** The code imports `fcntl` and uses `os.geteuid`, `signal.SIGHUP`, `O_NOFOLLOW` and `/proc`, which are Unix-only. A port is on the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do). |
+| **WSL** | Runs as Linux, but only sees a kiro-cli installed **inside** WSL, not one installed on Windows. Not tested. |
 
-## Limitações conhecidas
-
-Coisas que dependem de medir o kiro-cli real e **não** foram afirmadas:
-
-- **Crédito:** o primeiro número de `/usage` (`10000 / 10000`) é o **usado**. Confirmado com 3 contas reais (kiro-cli 3.13.0) e pela tela de uso do próprio Kiro (`10,000 used / 10,000 covered in plan`). `list --json` publica `used`, `limit`, `percent`, `remaining` e `exhausted`.
-- **Sinal de esgotamento (medido):** `kiro-cli chat --no-interactive` numa conta esgotada sai com **código 1** e escreve em stderr `Error: You've reached your monthly usage limit. Please return next month to continue building. ... (code -32000): {"errorType":"UsageLimitReachedError", ...}`. Conta com crédito sai com código 0. A troca automática ao esgotar (`kswap auto`) fica para a fase 2.
-- O crédito de uma conta **inativa** só se atualiza quando ela é a ativa (`list --refresh`); as outras aparecem como `stale` com a idade da última leitura.
-- Se o refresh token do kiro-cli é de uso único e se o `kiro-cli acp` aberto relê o token depois da troca.
-- Uma queda de energia entre gravar o slot e salvar `sequence.json`, quando a impressão digital muda, deixa os dois em desacordo (nada se perde); o erro diz o reparo (`kswap add` ou `kswap login N`).
-- Testado com contas IAM Identity Center. Logins Google/GitHub/external-idp (sem impressão digital) têm prova de dono mais fraca.
-
-## O que ainda não existe
-
-Fase 2: `auto`, `threshold`, `run`, `map`/`unmap`. Fase 3: `tui`, `watch`. v2: Kiro IDE. v3: Kiro Crew. Esses comandos hoje terminam com erro de uso claro (código 2).
-
-## Desenvolvimento
+## Development
 
 ```bash
-uvx --python 3.12 --with pytest-cov pytest --cov=src/kiro_swap -q
+git clone https://github.com/lacerdaguilherme/kiro-swap
+cd kiro-swap
+
+uv run --python 3.12 --with pytest --with pytest-cov pytest --cov=src/kiro_swap -q   # run the tests
+uv run --python 3.12 kswap --help                                                     # run from source
+uv tool install --editable .                                                          # kswap on your PATH, from this folder
 ```
 
-Os testes usam HOME, SQLite e um kiro-cli **falsos** em diretórios temporários; nunca tocam o seu login real.
+There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser) and `tests/`.
 
-## Licença
+**The tests never touch your real login.** They point `HOME`, `XDG_DATA_HOME` and `KSWAP_HOME` at a temporary directory and use a fake kiro-cli (`KSWAP_KIRO_CLI`). When you try something by hand, do the same:
 
-MIT. Inspirado em [realiti4/claude-swap](https://github.com/realiti4/claude-swap), [Jahir575/kiro-swap](https://github.com/Jahir575/kiro-swap) e [jjshoe/kiro-account-switcher](https://github.com/jjshoe/kiro-account-switcher) (no estudo de como o kiro-cli guarda o login; nenhum código foi copiado).
+```bash
+export KSWAP_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) KSWAP_KIRO_CLI=/path/to/fake-kiro-cli
+```
+
+Pull requests are welcome. Write a test that fails first, keep the suite green, and never put a real token, e-mail or SSO start URL in code, tests or commit messages.
+
+## Security
+
+- Saved logins are plain text (files 0600, directories 0700), like kiro-cli's own database. There is no encryption yet.
+- **`backups/` holds copies of kiro-cli's whole database**, not only the login: tokens (including those of accounts you later removed) and conversation history. It keeps at least the last 5 (`backups.keep`). Treat it like a credential; `kswap purge` deletes it.
+- kswap never prints a token, refresh token or client secret, not even with `--debug`.
+- If kiro-cli's `data.sqlite3` is a symlink, kswap reads it but refuses to write, and tells you how to make it a regular file.
+- kswap refuses to run as root outside a container (`KSWAP_ALLOW_ROOT=1` overrides).
+
+## Limitations
+
+- Tested with AWS IAM Identity Center accounts. Google, GitHub and external-IdP logins have a weaker ownership proof and were not tested.
+- Switching does not restart a running kiro-cli. Whether a running `kiro-cli acp` re-reads the token after a switch was not measured; `kswap switch` warns with the PIDs.
+- A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing (nothing is lost; the error tells you to run `kswap add` or `kswap login N`).
+- Not implemented yet: `auto`, `threshold`, `run`, `map`, `unmap`, `tui`, `watch`, `export --full`, `import -`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+
+## License
+
+[MIT](LICENSE).
