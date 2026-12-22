@@ -103,7 +103,7 @@ class _Pick:
     strategy: str
 
 
-def _has_login(store: Store, account: Account) -> bool:
+def has_login(store: Store, account: Account) -> bool:
     """True when the account's slot holds a token (an unreadable slot is not switchable)."""
     try:
         return store.read_slot(account).token_type is not None
@@ -115,7 +115,7 @@ def _choose(store: Store, roster: Roster, active: int | None, name: str, usages:
     accounts = [roster.accounts[n] for n in roster.sequence]
 
     def has_credential(account: Account) -> bool:
-        return _has_login(store, account)
+        return has_login(store, account)
 
     if name == "rotate":
         choice = rotate(accounts, active, has_credential=has_credential)

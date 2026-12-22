@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import __version__, accounts, json_output, kirocli, listing, maintenance, paths, printer
+from . import __version__, accounts, autoswitch, json_output, kirocli, listing, maintenance, paths, printer
 from . import settings, switcher, transfer
 from .exceptions import KswapError, ValidationError
 from .locking import FileLock
@@ -50,7 +50,7 @@ LEGACY_FLAGS: dict[str, tuple[str, int | str]] = {
 SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
 GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
 NOT_IMPLEMENTED = frozenset({
-    "tokens", "desktop", "menubar", "import-usage", "add-token", "auto", "run", "rc",
+    "tokens", "desktop", "menubar", "import-usage", "add-token", "run", "rc",
     "remote-control", "map", "unmap", "tui", "watch",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
@@ -106,6 +106,9 @@ commands:
   priority [ACCOUNT] [TIER]  show, list or set a priority (--unset resets it)
   threshold [ACCOUNT] [PCT]  show, list or set the credit % used that makes `auto` leave the account
                              (40-99.9; --unset clears it; default: config autoswitch.threshold)
+  auto [--once]              leave the active account when its credit passes the limit (threshold)
+                             [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]
+                             [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
@@ -121,9 +124,10 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run",
 )
-_VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social")
+_VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
+           "--interval", "--cooldown", "--threshold")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -137,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(flag, action="store_true", help=_FLAG_HELP.get(flag, "see the commands below"))
     for flag in _VALUES:
         parser.add_argument(flag, help=_FLAG_HELP.get(flag, "see the commands below"))
-    parser.add_argument("--strategy", choices=("best", "next-available"), help="switch: pick by credits instead of rotating")
+    parser.add_argument("--strategy", choices=("best", "next-available"), help="switch, auto: pick by credits instead of rotating")
     parser.add_argument("--slot", type=int, metavar="N", help="add: the number to store the account under")
     parser.add_argument("--purge", dest="purge_id", metavar="ID", help="unclaimed: delete one login")
     parser.add_argument("--model", help=argparse.SUPPRESS)  # --model, --sso and --browser are accepted only to say
@@ -147,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 _FLAG_HELP = {
-    "--json": "list, status, switch, config list/get: JSON on stdout",
+    "--json": "list, status, switch, config list/get: JSON on stdout; auto: one JSON object per line",
     "--debug": "traceback on stderr when a command fails",
     "--refresh": "list: ask kiro-cli for the active account's credits now",
     "--usable-first": "list: accounts with credits left first",
@@ -164,6 +168,11 @@ _FLAG_HELP = {
     "--license": "login: kiro license (free or pro)",
     "--social": "login: google or github",
     "--use-device-flow": "login: device code instead of the browser",
+    "--once": "auto: check once and exit (0 switched, 1 error, 2 nothing to do, 3 blocked)",
+    "--dry-run": "auto: say what would be switched, change nothing",
+    "--interval": "auto: seconds between checks (default 60)",
+    "--cooldown": "auto: seconds to wait after a switch before another (default 300)",
+    "--threshold": "auto: percent of credit used that triggers a switch (40-99.9; default per account, then config)",
 }
 
 
@@ -199,9 +208,14 @@ def _config_verb(operands: list[str]) -> str:
 RULES: tuple[Rule, ...] = (
     Rule("refresh", "--refresh", "'list'", _only("list")),
     Rule("usable_first", "--usable-first", "'list'", _only("list")),
-    Rule("json", "--json", "list, status, switch and config list/get",
-         lambda c, o: c in ("list", "status", "switch") or (c == "config" and _config_verb(o) in ("list", "get"))),
-    Rule("strategy", "--strategy", "'switch' without an account", lambda c, o: c == "switch" and not o),
+    Rule("json", "--json", "list, status, switch, auto and config list/get",
+         lambda c, o: c in ("list", "status", "switch", "auto") or (c == "config" and _config_verb(o) in ("list", "get"))),
+    Rule("strategy", "--strategy", "'switch' without an account and 'auto'", lambda c, o: (c == "switch" and not o) or c == "auto"),
+    Rule("once", "--once", "'auto'", _only("auto")),
+    Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
+    Rule("interval", "--interval", "'auto'", _only("auto")),
+    Rule("cooldown", "--cooldown", "'auto'", _only("auto")),
+    Rule("threshold", "--threshold", "'auto'", _only("auto")),
     Rule("force", "--force", "'import' and 'switch ACCOUNT'", lambda c, o: c == "import" or (c == "switch" and bool(o))),
     Rule("require_idle", "--require-idle", "'switch'", _only("switch")),
     Rule("yes", "--yes", "add, remove and purge", _only("add", "remove", "purge")),
@@ -225,7 +239,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
-    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "help": (0, 99, ""),
+    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""), "help": (0, 99, ""),
 }
 NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import")
 CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
@@ -380,6 +394,39 @@ def _cmd_switch(args: argparse.Namespace) -> int:
         _warn(message)
     _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
     return EXIT_OK
+
+
+def _auto_options(args: argparse.Namespace) -> autoswitch.Options:
+    try:
+        return autoswitch.options_from(
+            threshold=args.threshold, cooldown=args.cooldown, interval=args.interval, strategy_name=args.strategy,
+            dry_run=args.dry_run, default_strategy=str(settings.get(None, "strategy.default").value))
+    except ValidationError as exc:
+        raise UsageError(str(exc)) from None
+
+
+def _emit_outcome(args: argparse.Namespace) -> Callable[[autoswitch.Outcome], None]:
+    """One line per tick on stdout (a JSON object with --json), flushed so a pipe sees it now."""
+    def emit(outcome: autoswitch.Outcome) -> None:
+        for message in () if args.json else outcome.warnings:
+            _warn(message)
+        _out(json_output.dumps_line(outcome.to_dict()) if args.json else printable(f"{outcome.action}: {outcome.message}"))
+        sys.stdout.flush()
+
+    return emit
+
+
+def _cmd_auto(args: argparse.Namespace) -> int:
+    opts = _auto_options(args)
+    store, (cli, env) = _store(), _kiro()
+    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(),
+                             backups_keep=int(settings.get(None, "backups.keep").value))
+    emit = _emit_outcome(args)
+    if not args.once:
+        return autoswitch.run_loop(ctx, opts, emit)
+    outcome = autoswitch.run_tick(ctx, opts)
+    emit(outcome)
+    return outcome.exit_code
 
 
 def _cmd_add(args: argparse.Namespace) -> int:
@@ -558,7 +605,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }
