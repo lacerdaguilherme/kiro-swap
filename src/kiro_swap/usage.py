@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import asdict, fields, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +98,33 @@ def is_fresh(usage: Usage, ttl_seconds: float, now: datetime) -> bool:
     """Read no more than `ttl_seconds` ago. No or future timestamp is not fresh."""
     age = age_seconds(usage, now)
     return age is not None and 0 <= age <= ttl_seconds
+
+
+def reset_passed(usage: Usage, now: datetime) -> bool:
+    """True when the reading's `resets_on` date has arrived (UTC) after the reading was taken: the credit
+    counter went back to zero since. False without a readable date, or for a reading made on or after it."""
+    if not usage.resets_on:
+        return False
+    try:
+        day = date.fromisoformat(usage.resets_on)
+    except ValueError:
+        return False
+    fetched = parse_timestamp(usage.fetched_at)
+    if fetched is not None and fetched.astimezone(timezone.utc).date() >= day:
+        return False
+    return _utc(now).date() >= day
+
+
+def used_percent(usage: Usage, now: datetime) -> float | None:
+    """Percent of the plan's credit used as of `now`: 0 once `resets_on` has passed, else the reading's
+    own percent (or used/limit); None when the reading says nothing about credits."""
+    if usage.semantics != SEMANTICS_USED or usage.used is None or usage.limit is None:
+        return None
+    if reset_passed(usage, now):
+        return 0.0
+    if usage.percent is not None:
+        return usage.percent
+    return 100.0 if usage.limit <= 0 else usage.used / usage.limit * 100.0
 
 
 def with_freshness(usage: Usage, ttl_seconds: float, now: datetime) -> Usage:

@@ -25,6 +25,7 @@ from helpers_switch import rows_for
 
 from kiro_swap import __version__, cli, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
+from kiro_swap.models import Usage
 
 
 def live_fingerprint(w) -> str | None:
@@ -199,6 +200,19 @@ def test_st_006_ac_1_switch_strategy_best_reads_credits_before_switching(tmp_pat
     doc = got.json()
     assert got.code == 0 and (doc["strategy"], doc["to"]["number"]) == ("best", 3)
     assert calls == [sample_rows("a").fingerprint]  # asked once, while the old login was still live
+
+
+def test_bug_switch_strategy_best_still_switches_when_the_cached_readings_of_the_other_accounts_are_old(tmp_path, monkeypatch, capsys):
+    w = cli_world(tmp_path, monkeypatch)
+    cache = cli._usage_cache()
+    old = "2026-11-01T00:00:00+00:00"  # weeks past the TTL: it never gets refreshed while the account is inactive
+    for number, used in ((1, 9000.0), (2, 2000.0), (3, 500.0)):
+        cache.put(w.store.load().accounts[number].fingerprint, Usage(status="ok", used=used, limit=10000.0, percent=used / 100,
+                                                                    resets_on="2027-01-01", fetched_at=old, semantics="used"))
+
+    got = run(capsys, "switch", "--strategy", "best", "--json")
+
+    assert got.code == 0 and got.json()["to"]["number"] == 3
 
 
 def test_st_006_ac_1_switch_strategy_next_available_skips_an_exhausted_account(tmp_path, monkeypatch, capsys):

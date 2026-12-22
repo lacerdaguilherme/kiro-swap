@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from kiro_swap.models import SEMANTICS_UNKNOWN, SEMANTICS_USED, Account, Usage
@@ -124,24 +125,70 @@ def test_st_003_ac_4_best_active_already_the_best_is_a_no_op():
     assert (pick(c), c.reason) == (1, "already-active")
 
 
-def test_st_003_ac_4_best_ignores_readings_older_than_the_ttl():
-    usages = {1: reading(50), 2: reading(0, age=TTL + 1), 3: reading(40)}
-    assert pick(run_best([acct(1), acct(2), acct(3)], 1, usages)) == 3
+def test_st_003_ac_4_best_a_stale_reading_that_was_not_exhausted_still_counts():
+    usages = {1: reading(50), 2: reading(0, age=TTL + 1), 3: reading(40)}  # remaining 50, 100 (old), 60
+    assert pick(run_best([acct(1), acct(2), acct(3)], 1, usages)) == 2
 
 
-def test_st_003_ac_4_best_accepts_a_reading_exactly_at_the_ttl():
-    usages = {1: reading(50), 2: reading(0, age=TTL)}
-    assert pick(run_best([acct(1), acct(2)], 1, usages)) == 2
+def test_st_003_ac_4_best_a_very_old_reading_counts_with_its_known_remaining():
+    usages = {1: reading(50), 2: reading(70, age=30 * 86400)}
+    assert pick(run_best([acct(1), acct(2)], 1, usages)) == 1  # 50 left beats the old 30
 
 
-def test_st_003_ac_4_best_account_without_a_reading_is_not_eligible():
+def test_st_003_ac_4_best_account_without_a_reading_is_the_last_resort():
     c = run_best([acct(1), acct(2)], 1, {1: reading(50)})
-    assert (pick(c), c.reason) == (1, "already-active")
+    assert (pick(c), c.reason) == (1, "already-active")  # a known remaining wins over an unknown one
+    c = run_best([acct(1), acct(2)], 1, {1: reading(100)})
+    assert (pick(c), c.reason) == (2, "switched")  # the only way out of an exhausted account
 
 
-def test_st_003_ac_4_best_unknown_semantics_gives_no_remaining_so_nobody_is_eligible():
+def test_st_003_ac_4_best_unknown_semantics_gives_no_remaining_so_all_are_last_resort():
     usages = {1: reading(50, semantics=SEMANTICS_UNKNOWN), 2: reading(10, semantics=SEMANTICS_UNKNOWN)}
     c = run_best([acct(1), acct(2)], 1, usages)
+    assert (pick(c), c.reason) == (2, "switched")
+
+
+def test_st_003_ac_4_best_last_resort_goes_by_priority_then_by_rotation_order():
+    accounts = [acct(1), acct(2), acct(3, priority=4), acct(4)]
+    assert pick(run_best(accounts, 1, {1: reading(100)})) == 3
+    assert pick(run_best([acct(1), acct(2), acct(3)], 2, {2: reading(100)})) == 3
+
+
+def test_bug_best_stays_exhausted_while_resets_on_is_in_the_future_whatever_the_age():
+    old = reading(100, age=40 * 86400)
+    usages = {1: reading(50), 2: replace(old, resets_on="2027-01-01"), 3: reading(95)}
+    assert pick(run_best([acct(1), acct(2), acct(3)], 1, usages)) == 1  # 2 is out; 1 has 50, 3 has 5
+
+
+def test_bug_best_an_exhausted_account_is_back_once_resets_on_has_passed():
+    gone = replace(reading(100, age=20 * 86400), resets_on="2026-12-15")
+    c = run_best([acct(1), acct(2)], 1, {1: reading(90), 2: gone})
+    assert (pick(c), c.reason) == (2, "switched")  # 2 counts with the plan's whole limit (100)
+
+
+def test_bug_best_resets_on_today_counts_as_passed_but_not_for_a_reading_made_that_day():
+    today = replace(reading(100, age=3 * 86400), resets_on="2026-12-21")
+    assert pick(run_best([acct(1), acct(2)], 1, {1: reading(90), 2: today})) == 2
+    same_day = replace(reading(100, age=60), resets_on="2026-12-21")
+    assert pick(run_best([acct(1), acct(2)], 1, {1: reading(90), 2: same_day})) == 1
+
+
+def test_bug_best_exhausted_without_a_reset_date_is_trusted_only_while_fresh():
+    assert run_best([acct(1), acct(2)], 1, {1: reading(100), 2: reading(100)}).reason == "candidates-exhausted"
+    stale = {1: reading(100), 2: reading(100, age=TTL + 1)}
+    assert pick(run_best([acct(1), acct(2)], 1, stale)) == 2
+
+
+def test_bug_best_an_unreadable_reset_date_does_not_revive_an_exhausted_account():
+    bad = replace(reading(100), resets_on="soon")
+    assert run_best([acct(1), acct(2)], 1, {1: reading(100), 2: bad}).reason == "candidates-exhausted"
+
+
+def test_best_exclude_removes_candidates_even_the_best_one():
+    usages = {1: reading(50), 2: reading(10), 3: reading(40)}
+    c = best([acct(1), acct(2), acct(3)], 1, usages, has_credential=ALL, now=NOW, ttl_seconds=TTL, exclude={1, 2})
+    assert pick(c) == 3
+    c = best([acct(1), acct(2)], 1, usages, has_credential=ALL, now=NOW, ttl_seconds=TTL, exclude={1, 2})
     assert (c.account, c.reason) == (None, "no-valid-target")
 
 
@@ -162,9 +209,9 @@ def test_st_003_ac_4_best_never_picks_an_exhausted_account_over_a_good_one():
     assert pick(run_best([acct(1), acct(2), acct(3)], 1, usages)) == 3
 
 
-def test_st_003_ac_4_best_nothing_readable_is_no_valid_target():
+def test_st_003_ac_4_best_nothing_read_at_all_falls_back_to_the_next_account():
     c = run_best([acct(1), acct(2)], 1, {})
-    assert (c.account, c.reason) == (None, "no-valid-target")
+    assert (pick(c), c.reason) == (2, "switched")
 
 
 def test_st_003_ac_4_best_one_account_is_only_one_account():
@@ -198,6 +245,26 @@ def test_st_003_ac_4_next_available_does_not_skip_accounts_with_unknown_state():
     usages = {1: reading(10), 2: reading(100, semantics=SEMANTICS_UNKNOWN)}
     assert pick(run_next([acct(1), acct(2)], 1, usages)) == 2
     assert pick(run_next([acct(1), acct(2)], 1, {1: reading(10)})) == 2
+
+
+def test_bug_next_available_keeps_an_exhausted_account_out_until_resets_on_passes():
+    out = replace(reading(100, age=9 * 86400), resets_on="2027-01-01")
+    assert pick(run_next([acct(1), acct(2), acct(3)], 1, {1: reading(10), 2: out, 3: reading(10)})) == 3
+    back = replace(out, resets_on="2026-12-20")
+    assert pick(run_next([acct(1), acct(2), acct(3)], 1, {1: reading(10), 2: back, 3: reading(10)})) == 2
+
+
+def test_bug_next_available_a_stale_reading_with_credit_is_still_a_candidate_before_unread_ones():
+    usages = {1: reading(10), 3: reading(10, age=5 * 86400)}  # 2 was never read
+    assert pick(run_next([acct(1), acct(2), acct(3)], 1, usages)) == 3
+    assert pick(run_next([acct(1), acct(2), acct(3)], 1, {1: reading(10)})) == 2
+
+
+def test_next_available_exclude_skips_the_listed_accounts():
+    c = next_available([acct(1), acct(2), acct(3)], 1, {}, has_credential=ALL, now=NOW, ttl_seconds=TTL, exclude={1, 2})
+    assert pick(c) == 3
+    c = next_available([acct(1), acct(2)], 1, {}, has_credential=ALL, now=NOW, ttl_seconds=TTL, exclude={1, 2})
+    assert c.reason == "no-valid-target"
 
 
 def test_st_003_ac_4_next_available_ignores_a_stale_exhausted_reading():
