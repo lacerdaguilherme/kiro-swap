@@ -1,0 +1,342 @@
+"""export and import of accounts (UC-09, FR-08).
+
+An export file is plain JSON holding every login row of the chosen accounts, so it
+is written 0600 and `-` (stdout) needs `print_secrets=True`. Import validates the
+WHOLE file before it writes anything (all or nothing), keeps only allowlisted rows,
+and without `force` skips accounts that already exist.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping, TextIO
+
+from . import paths
+from .exceptions import ConfigError, DbError, MixedTokenTypes, StoreError, ValidationError
+from .fsutil import atomic_write_text
+from .kirodb import read_account_rows, validate_rows
+from .locking import FileLock
+from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
+from .store import Roster, Store, UnclaimedStash
+from .textsafe import is_clean
+from .usage import parse_timestamp
+
+FORMAT_VERSION = 1
+STDOUT = "-"
+MAX_IMPORT_BYTES = 64 * 1024 * 1024  # an export of a few hundred accounts is well under 1 MiB
+_ROW_GROUPS = ("auth_kv", "state")
+_STDOUT_WARNING = (
+    "the export on stdout holds login credentials in plain text (tokens and client secrets); "
+    "whatever captures this output can use them"
+)
+
+
+@dataclass(frozen=True)
+class ExportSummary:
+    count: int
+    path: str | None  # None when the export went to stdout
+    warning: str | None  # the caller prints it on stderr
+
+
+@dataclass(frozen=True)
+class ImportSummary:
+    added: tuple[int, ...]
+    updated: tuple[int, ...]  # --force overwrote the slot of these existing accounts
+    skipped: tuple[int, ...]  # numbers of the existing accounts that matched
+    kept: tuple[str, ...] = ()  # unclaimed ids of the replaced logins that are still on disk
+    pruned: tuple[str, ...] = ()  # unclaimed ids deleted to keep UNCLAIMED_CAP (replaced logins of this import included)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --- export -------------------------------------------------------------------------
+
+
+def _entry(acct: Account, rows: AccountRows) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "number": acct.number,
+        "email": acct.email,
+        "startUrl": acct.start_url,
+        "region": acct.region,
+        "profileArn": acct.profile_arn,
+        "fingerprint": acct.fingerprint,
+        "tokenType": acct.token_type,
+        "kiroCliVersion": acct.kiro_cli_version,
+        "added": acct.added,
+    }
+    for key, value, default in (("alias", acct.alias, None), ("disabled", acct.disabled, False),
+                                ("priority", acct.priority, 0), ("threshold", acct.threshold, None)):
+        if value != default:
+            out[key] = value
+    out["rows"] = rows.to_dict()
+    return out
+
+
+def _live_if_fresher(slot: AccountRows, acct: Account, kiro_db: Path) -> AccountRows:
+    """The login kiro-cli holds now when it is this account's (the same registration, so both fingerprints
+    exist and are equal, and the same token type) and expires no earlier than the slot (kiro-cli renews
+    the token without telling the slot); else the slot. A login without a registration (social,
+    external-idp) cannot be told from another one, so its slot is always used. Read-only; a missing or unreadable database is not an error here, the slot is simply used."""
+    try:
+        live = read_account_rows(kiro_db)
+        validate_rows(live)
+        live_expiry, slot_expiry = parse_timestamp(live.expires_at), parse_timestamp(slot.expires_at)
+        same = acct.fingerprint is not None and live.fingerprint == acct.fingerprint and live.token_types() == (acct.token_type,)
+    except (DbError, ValidationError):
+        return slot
+    if same and live_expiry is not None and (slot_expiry is None or live_expiry >= slot_expiry):
+        return live
+    return slot
+
+
+def _rows_to_export(store: Store, roster: Roster, acct: Account, kiro_db: Path | None) -> AccountRows:
+    slot = store.read_slot(acct)
+    if kiro_db is None or roster.active != acct.number:
+        return slot
+    return _live_if_fresher(slot, acct, kiro_db)
+
+
+def export_accounts(
+    store: Store,
+    out: Path | str | None,
+    *,
+    print_secrets: bool = False,
+    account: str | None = None,
+    stdout: TextIO | None = None,
+    kiro_db: Path | None = None,
+) -> ExportSummary:
+    """Write every account (or just `account`) to `out`; `-` or None means stdout.
+
+    The slot files are the source, except for the active account: when `kiro_db` holds that
+    account's login with a token as new or newer, that one is exported (the file is a login for
+    another machine, so a stale token is what would be carried). The database is only read."""
+    to_stdout = out is None or str(out) == STDOUT
+    if to_stdout and not print_secrets:
+        raise ValidationError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
+    roster = store.load()
+    if not roster.accounts:
+        raise ConfigError("no accounts to export: none are managed yet")
+    chosen = [store.resolve(roster, account)] if account is not None else [roster.accounts[n] for n in roster.sequence]
+    envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), "accounts": [_entry(a, _rows_to_export(store, roster, a, kiro_db)) for a in chosen]}
+    text = json.dumps(envelope, indent=2, ensure_ascii=False) + "\n"
+    if to_stdout:
+        (stdout or sys.stdout).write(text)
+        return ExportSummary(len(chosen), None, _STDOUT_WARNING)
+    try:
+        atomic_write_text(Path(out), text)
+    except OSError as exc:
+        raise ValidationError(f"cannot write {out}: {exc.strerror or exc}") from exc
+    return ExportSummary(len(chosen), str(out), None)
+
+
+# --- import: validate everything first ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Incoming:
+    email: str
+    start_url: str | None
+    region: str | None
+    profile_arn: str | None
+    kiro_cli_version: str | None
+    added: str
+    token_type: str
+    fingerprint: str | None
+    alias: str | None
+    disabled: bool
+    priority: int
+    threshold: float | None
+    rows: AccountRows = field(repr=False)  # tokens and client secrets: never in a repr
+
+
+def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
+    value = entry.get(key)
+    if value is None and nullable:
+        return None
+    if not isinstance(value, str) or (not nullable and not value.strip()):
+        raise ValidationError(f"field {key!r} must be {'text or null' if nullable else 'non-empty text'}")
+    if not is_clean(value):
+        raise ValidationError(f"field {key!r} must not contain control characters")
+    return value
+
+
+def _rows(raw: Any) -> AccountRows:
+    if not isinstance(raw, dict) or set(raw) - set(_ROW_GROUPS):
+        raise ValidationError("'rows' must hold only auth_kv and state")
+    groups = {}
+    for name in _ROW_GROUPS:
+        part = raw.get(name, {})
+        if not isinstance(part, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in part.items()):
+            raise ValidationError(f"rows.{name} must map text to text")
+        groups[name] = part
+    return AccountRows(auth_kv=groups["auth_kv"], state=groups["state"])
+
+
+def _incoming(entry: Any) -> _Incoming:
+    if not isinstance(entry, dict):
+        raise ValidationError("must be an object")
+    rows = _rows(entry.get("rows"))
+    validate_rows(rows)
+    token_type = rows.token_type
+    if token_type is None or entry.get("tokenType") != token_type:
+        raise ValidationError("tokenType does not match the token in the rows")
+    if entry.get("fingerprint") != rows.fingerprint:
+        raise ValidationError("fingerprint does not match the registration in the rows")
+    disabled = entry.get("disabled", False)
+    if not isinstance(disabled, bool):
+        raise ValidationError("field 'disabled' must be true or false")
+    alias, threshold = entry.get("alias"), entry.get("threshold")
+    return _Incoming(
+        email=_text(entry, "email", nullable=False),
+        start_url=_text(entry, "startUrl", nullable=True),
+        region=_text(entry, "region", nullable=True),
+        profile_arn=_text(entry, "profileArn", nullable=True),
+        kiro_cli_version=_text(entry, "kiroCliVersion", nullable=True),
+        added=_text(entry, "added", nullable=True) or _now(),
+        token_type=token_type,
+        fingerprint=rows.fingerprint,
+        alias=None if alias is None else normalize_alias(str(alias)),
+        disabled=disabled,
+        priority=normalize_priority(entry.get("priority", 0)),
+        threshold=None if threshold is None else normalize_threshold(threshold),
+        rows=rows,
+    )
+
+
+def _check_unique(items: list[_Incoming]) -> None:
+    seen: dict[str, set] = {"alias": set(), "fingerprint": set(), "login": set()}
+    for index, item in enumerate(items, 1):
+        keys = {"alias": item.alias, "fingerprint": item.fingerprint, "login": (item.email.lower(), item.start_url)}
+        for kind, value in keys.items():
+            if value is not None and value in seen[kind]:
+                raise ValidationError(f"account #{index}: duplicates an earlier account in the file ({kind})")
+            seen[kind].add(value)
+
+
+def _read_text(src: Path) -> str:
+    """The file's text: regular files only (never /dev/zero or a FIFO) and at most MAX_IMPORT_BYTES."""
+    fd = os.open(src, os.O_RDONLY | os.O_NONBLOCK)  # NONBLOCK: opening a FIFO must not wait for a writer
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValidationError(f"{src} is not a regular file")
+        data = handle.read(MAX_IMPORT_BYTES + 1)
+    if len(data) > MAX_IMPORT_BYTES:
+        raise ValidationError(f"{src} is larger than {MAX_IMPORT_BYTES // 2**20} MiB: not an export file")
+    return data.decode("utf-8")
+
+
+def _read_file(src: Path) -> list[_Incoming]:
+    try:
+        raw = json.loads(_read_text(src))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValidationError(f"cannot read {src}: {getattr(exc, 'strerror', None) or 'unreadable'}") from exc
+    except ValueError as exc:
+        raise ValidationError(f"{src} is not valid JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValidationError("the file must hold a JSON object")
+    version = raw.get("schemaVersion")
+    if version != FORMAT_VERSION or isinstance(version, bool):
+        raise ValidationError(f"unsupported schemaVersion {version!r} (this kswap reads {FORMAT_VERSION})")
+    entries = raw.get("accounts")
+    if not isinstance(entries, list) or not entries:
+        raise ValidationError("'accounts' must be a non-empty list")
+    items = []
+    for index, entry in enumerate(entries, 1):
+        try:
+            items.append(_incoming(entry))
+        except (ValidationError, MixedTokenTypes) as exc:
+            raise ValidationError(f"account #{index}: {exc}") from exc
+    _check_unique(items)
+    return items
+
+
+# --- import: plan against the roster, then write -----------------------------------------
+
+
+def _existing(store: Store, roster: Roster, item: _Incoming) -> Account | None:
+    by_fingerprint = store.slot_by_fingerprint(roster, item.fingerprint)
+    if by_fingerprint is not None:
+        return by_fingerprint
+    login = (item.email.lower(), item.start_url)
+    return next((a for a in roster.accounts.values() if (a.email.lower(), a.start_url) == login), None)
+
+
+def _new_account(store: Store, roster: Roster, item: _Incoming, taken_ids: set[str]) -> Account:
+    if item.alias is not None and any(a.alias == item.alias for a in roster.accounts.values()):
+        raise ValidationError(f"alias {item.alias!r} is already used by an account here; nothing was imported")
+    slot_id = store.new_id()
+    while slot_id in taken_ids:
+        slot_id = store.new_id()
+    taken_ids.add(slot_id)
+    return Account(
+        number=store.next_number(roster), id=slot_id, email=item.email, start_url=item.start_url,
+        region=item.region, profile_arn=item.profile_arn, fingerprint=item.fingerprint,
+        token_type=item.token_type, kiro_cli_version=item.kiro_cli_version, added=item.added,
+        alias=item.alias, disabled=item.disabled, priority=item.priority, threshold=item.threshold,
+    )
+
+
+def _apply(store: Store, roster: Roster, items: list[_Incoming], force: bool) -> tuple[Roster, dict[str, AccountRows], ImportSummary]:
+    """The roster after the import, the slot files to write, and the summary. Writes nothing."""
+    slots: dict[str, AccountRows] = {}
+    added: list[int] = []
+    updated: list[int] = []
+    skipped: list[int] = []
+    for item in items:
+        match = _existing(store, roster, item)
+        if match is None:
+            acct = _new_account(store, roster, item, set(slots))
+            roster = replace(roster, sequence=(*roster.sequence, acct.number), accounts={**roster.accounts, acct.number: acct})
+            slots[acct.id] = item.rows
+            added.append(acct.number)
+        elif force:
+            acct = replace(match, fingerprint=item.fingerprint, token_type=item.token_type, start_url=item.start_url,
+                           region=item.region, profile_arn=item.profile_arn, kiro_cli_version=item.kiro_cli_version)
+            roster = replace(roster, accounts={**roster.accounts, acct.number: acct})
+            slots[acct.id] = item.rows
+            updated.append(acct.number)
+        else:
+            skipped.append(match.number)
+    return roster, slots, ImportSummary(tuple(added), tuple(updated), tuple(skipped))
+
+
+def import_accounts(store: Store, src: Path, *, force: bool = False) -> ImportSummary:
+    """Add the accounts of an export file. The file is validated completely first; any
+    problem raises ValidationError and nothing is written.
+
+    Order under the lock: a copy of every login `force` is about to replace goes to unclaimed/, then
+    the slot files, then the roster. A crash before the roster is saved leaves new accounts as
+    unreferenced slot files (harmless), but for `force` it can leave a replaced slot whose fingerprint
+    no longer matches the roster: that account fails to read (StoreError) until the same
+    `kswap import --force FILE` is run again, or `kswap add` / `kswap login` saves it. Nothing is lost:
+    the replaced login is in unclaimed/ (at most UNCLAIMED_CAP are kept, oldest dropped first: the
+    ids of the dropped ones come back in `pruned`, those still on disk in `kept`)."""
+    items = _read_file(Path(src))
+    with FileLock(paths.lock_file()):
+        before = store.load()
+        roster, slots, summary = _apply(store, before, items, force)
+        stashes = [_keep_a_copy(store, before.accounts[n], slots[before.accounts[n].id]) for n in summary.updated]
+        for slot_id, rows in slots.items():
+            store.write_slot(slot_id, rows)
+        if slots:
+            store.save(roster)
+    pruned = tuple(gone for stash in stashes if stash for gone in stash.pruned)
+    kept = tuple(stash.id for stash in stashes if stash and stash.id not in pruned)
+    return replace(summary, kept=kept, pruned=pruned)
+
+
+def _keep_a_copy(store: Store, acct: Account, incoming: AccountRows) -> UnclaimedStash | None:
+    """Stash the login `incoming` will replace, unless it is the same login or the slot is unreadable."""
+    try:
+        old = store.read_slot(acct)
+    except StoreError:
+        return None  # nothing readable to keep: that slot is exactly what a forced import repairs
+    return store.stash_unclaimed_report(old) if old != incoming else None

@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Mapping
 
 from .exceptions import MixedTokenTypes, ValidationError
@@ -41,12 +42,23 @@ STATE_ACCOUNT_KEYS: tuple[str, ...] = (
 FINGERPRINT_LEN = 16
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class AccountRows:
-    """The login rows of one account: auth_kv and state, key -> text value."""
+    """The login rows of one account: auth_kv and state, key -> text value.
+
+    Read-only snapshot: both mappings are copied into read-only views on construction.
+    repr/str show key names only, so a login never reaches a log, an f-string or an assert diff.
+    """
 
     auth_kv: Mapping[str, str] = field(default_factory=dict)
     state: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "auth_kv", MappingProxyType(dict(self.auth_kv)))
+        object.__setattr__(self, "state", MappingProxyType(dict(self.state)))
+
+    def __repr__(self) -> str:
+        return f"AccountRows(auth_kv={sorted(self.auth_kv)}, state={sorted(self.state)})"
 
     @property
     def is_empty(self) -> bool:
@@ -184,21 +196,32 @@ def normalize_alias(value: str) -> str:
     return alias
 
 
-def normalize_priority(value: int | str) -> int:
-    try:
-        tier = int(value)
-    except (TypeError, ValueError):
-        raise ValidationError(f"priority must be an integer 0-{PRIORITY_MAX}") from None
+_PRIORITY_RE = re.compile(r"[0-9]+")
+_DECIMAL_RE = re.compile(r"[0-9]+(\.[0-9]+)?")
+_MAX_NUMBER_TEXT = 32  # int() refuses 4300+ digits with ValueError; nothing valid is this long
+
+
+def normalize_priority(value: int | float | str) -> int:
+    """An integer 0..PRIORITY_MAX from an int, an integral float or ASCII digits; never a bool."""
+    if isinstance(value, str) and len(value) <= _MAX_NUMBER_TEXT and _PRIORITY_RE.fullmatch(value):
+        tier: int | float = int(value)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool) and (isinstance(value, int) or value.is_integer()):
+        tier = value
+    else:
+        raise ValidationError(f"priority must be an integer 0-{PRIORITY_MAX}")
     if not 0 <= tier <= PRIORITY_MAX:
         raise ValidationError(f"priority must be between 0 and {PRIORITY_MAX}")
-    return tier
+    return int(tier)
 
 
-def normalize_threshold(value: float | str) -> float:
-    try:
+def normalize_threshold(value: int | float | str) -> float:
+    """A finite percentage THRESHOLD_MIN..THRESHOLD_MAX from a number or ASCII decimal text; never a bool."""
+    if isinstance(value, str) and len(value) <= _MAX_NUMBER_TEXT and _DECIMAL_RE.fullmatch(value):
         pct = float(value)
-    except (TypeError, ValueError):
-        raise ValidationError("threshold must be a number") from None
+    elif isinstance(value, (int, float)) and not isinstance(value, bool) and -1e6 < value < 1e6:
+        pct = float(value)  # the bounds also drop inf, nan and ints too big for a float
+    else:
+        raise ValidationError("threshold must be a number")
     if not THRESHOLD_MIN <= pct <= THRESHOLD_MAX:
         raise ValidationError(f"threshold must be between {THRESHOLD_MIN:g} and {THRESHOLD_MAX:g}")
     return pct
