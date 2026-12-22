@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Callable, Mapping
 
-from . import kirodb, paths
+from . import kirodb, paths, pathmap, runs
 from .exceptions import AmbiguousAccount, ConfigError, EmptyLiveLogin, KswapError, ValidationError
 from .kirocli import WhoAmI, kiro_cli_version, whoami
 from .locking import FileLock
@@ -289,6 +289,7 @@ def remove_account(
     """
     roster = store.load()
     account = store.resolve(roster, target)
+    runs.ensure_free(account)
     label = printable(f"account {account.number} ({account.email})")
     if not yes:
         _ask(f"Remove {label} and its saved login? [y/N]", confirm, hint="pass --yes to remove without asking")
@@ -302,8 +303,11 @@ def remove_account(
         current = store.load()
         if current.accounts.get(account.number) != account:
             raise ConfigError(f"{label} changed while waiting; nothing was removed, run remove again")
+        runs.ensure_free(account)
         store.save(_without(current, account.number))
         store.delete_slot(account.id)
+        pathmap.forget_account(account)
+        runs.remove_profile(account)
     return account
 
 

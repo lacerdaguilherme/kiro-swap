@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import __version__, accounts, autoswitch, json_output, kirocli, listing, maintenance, paths, printer
+from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
 from . import settings, switcher, transfer
-from .exceptions import KswapError, ValidationError
+from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
 from .store import UNCLAIMED_CAP, Store
 from .textsafe import printable
@@ -50,8 +50,8 @@ LEGACY_FLAGS: dict[str, tuple[str, int | str]] = {
 SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
 GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
 NOT_IMPLEMENTED = frozenset({
-    "tokens", "desktop", "menubar", "import-usage", "add-token", "run", "rc",
-    "remote-control", "map", "unmap", "tui", "watch",
+    "tokens", "desktop", "menubar", "import-usage", "add-token", "rc",
+    "remote-control", "tui", "watch",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
 FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
@@ -109,6 +109,10 @@ commands:
   auto [--once]              leave the active account when its credit passes the limit (threshold)
                              [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]
                              [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
+  run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);
+                             without ACCOUNT, the one mapped to this directory
+  map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
+  unmap [PATH]               drop the mapping of a directory (default: this one)
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
@@ -176,12 +180,26 @@ _FLAG_HELP = {
 }
 
 
+def split_passthrough(argv: Sequence[str]) -> tuple[list[str], list[str]]:
+    """`kswap [--debug] run [ACCOUNT] -- ARGS`: what follows the first `--` is for kiro-cli, not for kswap."""
+    lead = 0
+    while lead < len(argv) and argv[lead] in GLOBAL_LEADING_FLAGS:
+        lead += 1
+    if lead < len(argv) and argv[lead] == "run" and "--" in argv[lead:]:
+        cut = list(argv).index("--", lead)
+        return list(argv[:cut]), list(argv[cut + 1:])
+    return list(argv), []
+
+
 def parse(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     """The parsed arguments and the translated argv; UsageError for anything unusable."""
-    translated = translate(argv)
+    own, passthrough = split_passthrough(argv)
+    translated = translate(own)
     if translated and translated[0] in NOT_IMPLEMENTED:
         raise UsageError(f"'{translated[0]}' is not implemented in this version")
-    return build_parser().parse_intermixed_args(translated), translated
+    args = build_parser().parse_intermixed_args(translated)
+    args.passthrough = tuple(passthrough)
+    return args, translated
 
 
 # --- cross-flag rules (cswap-spec 1.5) ------------------------------------------------------------------
@@ -239,9 +257,10 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
-    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""), "help": (0, 99, ""),
+    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
+    "run": (0, 1, "ACCOUNT"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
-NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import")
+NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
 CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
 
 
@@ -429,6 +448,60 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _roster_account(store: Store, target: str):
+    roster = store.load()
+    if not roster.accounts:
+        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+    return roster, store.resolve(roster, target)
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    store = _store()
+    if args.operands:
+        _, account = _roster_account(store, args.operands[0])
+    else:
+        account = _mapped_account(store, os.getcwd())
+    result = runs.run_account(store, account, args.passthrough, cli=kirocli.locate_kiro_cli(), base_env=os.environ)
+    for message in result.warnings:
+        _warn(message)
+    return result.exit_code
+
+
+def _mapped_account(store: Store, directory: str):
+    hit = pathmap.resolve(directory, pathmap.load())
+    roster = store.load()
+    account = pathmap.account_by_id(roster, hit[1]) if hit else None
+    if hit is None:
+        raise ValidationError("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map ACCOUNT`")
+    if account is None:
+        raise ValidationError(f"{printable(hit[0])} is mapped to an account that was removed; run `kswap unmap` there")
+    return account
+
+
+def _cmd_map(args: argparse.Namespace) -> int:
+    store = _store()
+    if not args.operands:
+        roster = store.load()
+        maps = pathmap.load()
+        for directory, account_id in maps.items():
+            account = pathmap.account_by_id(roster, account_id)
+            who = f"{account.number}  {account.email}" if account else "(removed account)"
+            _out(printable(f"{directory}  ->  {who}"))
+        if not maps:
+            _out("No directories are mapped.")
+        return EXIT_OK
+    _, account = _roster_account(store, args.operands[0])
+    directory = pathmap.add(args.operands[1] if len(args.operands) > 1 else os.getcwd(), account)
+    _out(printable(f"Mapped {directory} to {_label(account)}"))
+    return EXIT_OK
+
+
+def _cmd_unmap(args: argparse.Namespace) -> int:
+    directory = pathmap.remove(args.operands[0] if args.operands else os.getcwd())
+    _out("This directory was not mapped." if directory is None else printable(f"Unmapped {directory}"))
+    return EXIT_OK
+
+
 def _cmd_add(args: argparse.Namespace) -> int:
     cli, env = _kiro()
     account = accounts.add_account(_store(), cli, env, slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
@@ -605,7 +678,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }

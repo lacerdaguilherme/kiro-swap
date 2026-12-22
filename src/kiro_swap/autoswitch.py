@@ -10,7 +10,7 @@ that is itself at or over its limit does not qualify. After a switch no other on
 
 A tick never raises for an expected failure: it returns an Outcome whose `exit_code` is what
 `auto --once` exits with: 0 switched (or, with --dry-run, would switch), 1 error, 2 nothing to do,
-3 blocked (cooldown, no candidate, the live login is not switchable). `run_loop` repeats ticks every
+3 blocked (cooldown, no candidate, a candidate being used by `kswap run`, the live login is not switchable). `run_loop` repeats ticks every
 `--interval` seconds until SIGINT/SIGTERM and survives a failing tick.
 """
 
@@ -24,8 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
-from . import listing, paths, settings, strategy, switcher
-from .exceptions import KswapError, ValidationError
+from . import listing, paths, runs, settings, strategy, switcher
+from .exceptions import AccountBusy, KswapError, ValidationError
 from .fsutil import atomic_write_json, read_json
 from .models import Account, Usage, normalize_threshold
 from .store import Roster, Store
@@ -56,6 +56,7 @@ REASON_UNMANAGED = "unmanaged-account"
 REASON_NO_USAGE = "usage-unavailable"
 REASON_NO_ACCOUNTS = "no-accounts"
 REASON_FAILED = "failed"
+REASON_BUSY = "account-busy"
 REASON_INTERRUPTED = "interrupted"
 STATE_FILE = "autoswitch.json"
 
@@ -229,7 +230,7 @@ def _over_own_limit(account: Account, usage: Usage | None, opts: Options, ctx: C
 
 def _excluded(ctx: Context, opts: Options, roster: Roster, active: Account, usages: Mapping[int, Usage], now: datetime) -> set[int]:
     over = {n for n, a in roster.accounts.items() if _over_own_limit(a, usages.get(n), opts, ctx, now)}
-    return {active.number} | over
+    return {active.number} | runs.busy_accounts(roster) | over  # a `kswap run` holds the busy ones
 
 
 def _choose(ctx: Context, opts: Options, roster: Roster, active: Account, usages: Mapping[int, Usage], now: datetime) -> strategy.Choice:
@@ -296,6 +297,8 @@ def run_tick(ctx: Context, opts: Options) -> Outcome:
     Outcome with action `error`, never an exception: the loop must outlive it."""
     try:
         return _tick(ctx, opts)
+    except AccountBusy as exc:  # a run began between the choice and the switch
+        return _outcome(ctx, opts, ACTION_BLOCKED, REASON_BUSY, printable(str(exc)))
     except (KswapError, OSError) as exc:
         return _outcome(ctx, opts, ACTION_ERROR, REASON_FAILED, printable(str(exc) or type(exc).__name__))
 
