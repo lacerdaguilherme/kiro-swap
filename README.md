@@ -8,7 +8,7 @@ Switch between your **personal and corporate** [kiro-cli](https://kiro.dev/cli/)
 
 It is inspired by [**cswap**](https://github.com/realiti4/claude-swap) (claude-swap), the account switcher for Claude Code: `kswap` follows its command names and flags, applied to kiro-cli. It also draws on [Jahir575/kiro-swap](https://github.com/Jahir575/kiro-swap) and [jjshoe/kiro-account-switcher](https://github.com/jjshoe/kiro-account-switcher) for what they learned about where kiro-cli stores its login. No code was copied from any of them.
 
-> **Status: alpha (0.2.0).** Phase 1 (switching) was tested with real AWS IAM Identity Center accounts on Linux. Phase 2 adds `threshold`, `auto`, and the experimental `run`/`map`/`unmap`: it is covered by automated tests with a fake kiro-cli, and what could not be proven without a real account is marked **[A MEDIR]** ("to be measured") in [Experimental](#experimental-run-map-and-unmap). See [Limitations](#limitations) and the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+> **Status: alpha (0.2.1).** Phase 1 (switching) was tested with real AWS IAM Identity Center accounts on Linux. Phase 2 adds `threshold`, `auto`, and the experimental `run`/`map`/`unmap`: it is covered by automated tests with a fake kiro-cli, and what could not be proven without a real account is marked **[A MEDIR]** ("to be measured") in [Experimental](#experimental-run-map-and-unmap). See [Limitations](#limitations) and the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## How it works
 
