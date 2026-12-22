@@ -8,7 +8,7 @@ Switch between your **personal and corporate** [kiro-cli](https://kiro.dev/cli/)
 
 It is inspired by [**cswap**](https://github.com/realiti4/claude-swap) (claude-swap), the account switcher for Claude Code: `kswap` follows its command names and flags, applied to kiro-cli. It also draws on [Jahir575/kiro-swap](https://github.com/Jahir575/kiro-swap) and [jjshoe/kiro-account-switcher](https://github.com/jjshoe/kiro-account-switcher) for what they learned about where kiro-cli stores its login. No code was copied from any of them.
 
-> **Status: alpha (0.1.0.dev0).** Phase 1 is done and was tested with real AWS IAM Identity Center accounts on Linux. See [Limitations](#limitations) and the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+> **Status: alpha (0.2.0).** Phase 1 (switching) was tested with real AWS IAM Identity Center accounts on Linux. Phase 2 adds `threshold`, `auto`, and the experimental `run`/`map`/`unmap`: it is covered by automated tests with a fake kiro-cli, and what could not be proven without a real account is marked **[A MEDIR]** ("to be measured") in [Experimental](#experimental-run-map-and-unmap). See [Limitations](#limitations) and the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## How it works
 
@@ -62,14 +62,28 @@ kswap --version
 
 **By hand.** `kswap list`, `kswap switch N`. Rename an alias any time with `kswap alias N new-name`.
 
-**From scripts and agents.** Add `--json` to `list`, `status` and `switch`. The output has `schemaVersion: 1`; errors look like `{"schemaVersion":1,"error":{"type":"...","message":"..."}}`. Exit codes: `0` ok (no-ops included, with `switched:false` and a `reason`), `1` error, `2` bad usage, `130` Ctrl-C.
+**From scripts and agents.** Add `--json` to `list`, `status`, `switch` and `auto`. The output has `schemaVersion: 1`; errors look like `{"schemaVersion":1,"error":{"type":"...","message":"..."}}`. Exit codes: `0` ok (no-ops included, with `switched:false` and a `reason`), `1` error, `2` bad usage, `130` Ctrl-C.
 
-**When credits run out.** On kiro-cli 3.13.0, `kiro-cli chat --no-interactive` on an exhausted account exits with code `1` and prints `You've reached your monthly usage limit ... UsageLimitReachedError`. Today you react to that yourself; `kswap run` and `kswap auto` (phase 2) will do it for you.
+**When credits run out.** On kiro-cli 3.13.0, `kiro-cli chat --no-interactive` on an exhausted account exits with code `1` and prints `You've reached your monthly usage limit ... UsageLimitReachedError`. Let `kswap auto` react to it (below), or do it yourself:
 
 ```bash
 # switch to the account with the most credits left, then call kiro-cli again
 kswap switch --strategy best --json
 ```
+
+**Switch by itself: `kswap auto`.** It reads the credits of the **active** account from kiro-cli (never the cache) and switches when the percent **used** reaches the limit, or the account is exhausted. The limit is, in this order: `--threshold PCT`, the account's own `kswap threshold ACCOUNT PCT`, then the setting `autoswitch.threshold` (default 99). A candidate that is itself at or over its own limit is not chosen.
+
+```bash
+kswap threshold work 90                 # leave account "work" at 90% used (40-99.9; --unset clears it)
+kswap config set autoswitch.threshold 95   # the default for accounts without their own limit
+kswap auto --once --dry-run             # look, change nothing
+kswap auto                              # a loop: check every 60 s, Ctrl-C or SIGTERM stops it
+kswap auto --interval 120 --cooldown 600 --strategy next-available --json
+```
+
+`--once` exits `0` when it switched (or, with `--dry-run`, would switch), `1` on an error, `2` when there is nothing to do and `3` when it is blocked (cooldown, no account to go to, or a candidate that a `kswap run` is using). After a switch no other one happens for `--cooldown` seconds (default 300; also across `--once` runs). The loop survives a failing check and says so; with `--json` it prints one object per line (`schemaVersion: 1`, fields `at`, `action`, `exitCode`, `reason`, `message`, `from`, `to`, `usedPercent`, `threshold`, `strategy`, `dryRun`, `warnings`). A kiro-cli that is already running keeps what it loaded: `auto` warns with the PIDs, like `switch`.
+
+**Why `--strategy best` works after the cache goes stale.** An account that is not active is never read again, so its reading only gets older. The credit goes back to zero on the reading's `resets_on` date and not before, so `best` and `next-available` keep every reading that was not exhausted (with the credit it showed), keep an exhausted one out until `resets_on` has passed, and use an account with no reading only as the last resort.
 
 **Move accounts to another machine.** `kswap export file.json` and `kswap import file.json` (credentials in plain text, mode 0600; `export -` needs `--print-secrets`).
 
@@ -85,8 +99,12 @@ kswap switch --strategy best --json
 | `remove` (`rm`) | Delete an account and its saved login (`--yes`; the active one needs `--force-active`) |
 | `disable` / `enable` | Take an account out of, or back into, the rotation |
 | `alias`, `priority` | Alias (lowercase, not numeric) and priority 0-1000 |
+| `threshold [ACCOUNT] [PCT]` | Percent of credit **used** at which `auto` leaves the account (40-99.9). No argument lists them; `--unset` clears one |
+| `auto` | Switch away from the active account at its limit: `--once`, `--interval S`, `--threshold PCT`, `--cooldown S`, `--strategy best\|next-available`, `--dry-run`, `--json` |
+| `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
+| `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
-| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep` |
+| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `autoswitch.threshold` |
 | `export` / `import` | Move accounts between machines |
 | `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
 | `purge` | Delete everything kswap stores (the kiro-cli login stays) |
@@ -94,7 +112,28 @@ kswap switch --strategy best --json
 
 `ACCOUNT` is a number, an alias or an e-mail. The cswap spellings `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` and `--remove-account N` also work.
 
-kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`.
+kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`, `profiles/` and `maps.json` (for `run`).
+
+## Experimental: `run`, `map` and `unmap`
+
+`kswap run 2 -- chat` runs `kiro-cli chat` as account 2 **only in that process**; the global login does not change, so a terminal can use the personal account while another uses the corporate one. `kswap map 2` (or `kswap map 2 ~/work/project`) makes account 2 the one `kswap run` uses in that directory and below it, so `cd ~/work/project && kswap run -- chat` needs no account. `kswap map` lists the mappings and `kswap unmap` drops one. Everything after `--` goes to kiro-cli unchanged; the child runs in your current directory, and its exit code is the command's.
+
+How it works:
+
+- The child runs with `XDG_DATA_HOME` pointing at a profile of that account in kswap's own directory (`profiles/<id>/xdg`, mode 0700). kiro-cli creates the profile's database itself, then kswap puts the account's saved login in. The profile keeps a copy of that login between runs (files 0600).
+- **Refresh tokens.** kiro-cli renews its token while it runs, and the old one may stop working. When the child ends, the renewed login is written back to the account's slot, unless the slot already holds a later one. If a run was killed, the next run finds the later token in the profile and saves it first. If the profile ends up logged in as another account, that login goes to `kswap unclaimed` and a warning says so.
+- **No two copies of one login.** The account that holds the **live** login is run on the live login, never on an isolated copy. While a run is in progress, `switch` to that account, `remove` and `auto` refuse it (the run holds a lock the kernel drops if the process dies). A second `run` of the same account is refused too.
+- **Disk.** On a new data directory the interactive kiro-cli (v3) unpacks **656 MB** (measured on 3.13.0): `runtime/` 447 MB and `run/chat-cli-3.13.0` 209 MB, a copy of the binary. kswap links the profile's `runtime/` to the real one with a symlink, and hard-links `run/chat-cli-*` (the same file on the same filesystem). Measured: kiro-cli keeps both and writes nothing through them; a symlinked `chat-cli` is replaced by a 209 MB copy, a hard link is not. Without a real runtime to link, or across filesystems, kiro-cli unpacks its own copy. `kiro-cli chat --no-interactive` (the v2 engine, which kswap uses to read `/usage`) unpacks nothing.
+- `remove` deletes the account's profile and mappings; `purge` deletes all of them.
+
+What was **not** proven without a real account, all **[A MEDIR]**:
+
+- Whether a refresh in the profile invalidates the older refresh token still in the slot (whether the token is single-use). The write-back is built for the worst case; the check is the real refresh-then-reuse test.
+- Whether the hard-linked `chat-cli-*` and the symlinked `runtime/` survive a kiro-cli update (an in-place rewrite would reach the real data directory; a new version should unpack into the symlinked `runtime/`, which is shared too).
+- A whole interactive session with a **real** login in a profile. The extraction was measured with a fake login that kiro-cli rejected; chat, tools and MCP servers in a profile were not.
+- Google, GitHub and external-IdP logins in a profile (only IdC was considered), and macOS.
+- `HOME` stays the user's, so `~/.kiro` (settings, agents, sessions) and kiro-cli's 88 MB search model under `~/.semantic_search` are **shared** by every profile; that they are safe to share was not tested.
+- A kiro-cli started by `run` shows up as a running kiro-cli in `switch` warnings; how kiro-cli behaves when two of them share a profile is not measured, which is why a second `run` of an account is refused.
 
 ## Platforms
 
@@ -116,7 +155,7 @@ uv run --python 3.12 kswap --help                                               
 uv tool install --editable .                                                          # kswap on your PATH, from this folder
 ```
 
-There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser) and `tests/`.
+There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser, `autoswitch` is `auto`, `runs` and `pathmap` are `run`, `map` and `unmap`) and `tests/`.
 
 **The tests never touch your real login.** They point `HOME`, `XDG_DATA_HOME` and `KSWAP_HOME` at a temporary directory and use a fake kiro-cli (`KSWAP_KIRO_CLI`). When you try something by hand, do the same:
 
@@ -139,7 +178,8 @@ Pull requests are welcome. Write a test that fails first, keep the suite green, 
 - Tested with AWS IAM Identity Center accounts. Google, GitHub and external-IdP logins have a weaker ownership proof and were not tested.
 - Switching does not restart a running kiro-cli. Whether a running `kiro-cli acp` re-reads the token after a switch was not measured; `kswap switch` warns with the PIDs.
 - A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing (nothing is lost; the error tells you to run `kswap add` or `kswap login N`).
-- Not implemented yet: `auto`, `threshold`, `run`, `map`, `unmap`, `tui`, `watch`, `export --full`, `import -`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+- `auto` reads the credit of the active account and counts the reset at the start of the `resets_on` day in UTC; that the credit really resets then is [A MEDIR]. It does not restart a running kiro-cli.
+- Not implemented yet: `tui`, `watch`, `export --full`, `import -`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## License
 
