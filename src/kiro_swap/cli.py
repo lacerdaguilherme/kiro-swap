@@ -370,11 +370,11 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
 def _cmd_export(args: argparse.Namespace) -> int:
     summary = transfer.export_accounts(_store(), args.operands[0], print_secrets=args.print_secrets, account=args.account,
-                                       kiro_db=paths.kiro_db(), full=args.full, cache=_usage_cache())
+                                       kiro_db=paths.kiro_db(), full=args.full, cache=_usage_cache(), encrypt=args.encrypt)
     if summary.warning:
         _warn(summary.warning)
     if summary.path is not None:  # on stdout the export itself is the output
-        _out(f"Exported {summary.count} account(s) to {summary.path}")
+        _out(f"Exported {summary.count} account(s) to {summary.path}" + (" (encrypted; import needs the same passphrase)" if summary.encrypted else ""))
     return EXIT_OK
 
 

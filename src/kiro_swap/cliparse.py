@@ -128,6 +128,7 @@ commands:
                              in KSWAP_PASSPHRASE or the keyring); status takes --json; off by default
   export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;
                              export --full adds settings, credit readings and the active number;
+                             export --encrypt seals the file with KSWAP_PASSPHRASE or the keyring (import opens it);
                              import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;
                              --prune-unclaimed lets the oldest copies go when they do not fit)
   unclaimed [--purge ID]     logins no account owned when they were replaced
@@ -140,7 +141,7 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full", "--encrypt",
 )  # (--auto is added apart: its dest is `with_auto`, `auto` being a command)
 _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
            "--interval", "--cooldown", "--threshold")
@@ -177,6 +178,7 @@ _FLAG_HELP = {
     "--yes": "answer yes to the [y/N] question of add, remove and purge",
     "--force-active": "remove: also remove the account kiro-cli is logged in to",
     "--print-secrets": "export: allow writing credentials to stdout",
+    "--encrypt": "export: seal the file with the passphrase (KSWAP_PASSPHRASE or the keyring); stdout then needs no --print-secrets",
     "--full": "export: also the settings, each account's last credit reading and the active number",
     "--prune-unclaimed": "import --force: let the oldest unclaimed logins go when the copies it keeps do not fit",
     "--unset": "alias, priority, threshold: clear the value",
@@ -261,6 +263,7 @@ RULES: tuple[Rule, ...] = (
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
     Rule("full", "--full", "'export'", _only("export")),
+    Rule("encrypt", "--encrypt", "'export'", _only("export")),
     Rule("prune_unclaimed", "--prune-unclaimed", "'import'", _only("import")),
     Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
@@ -346,8 +349,8 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
         raise UsageError("'unclaimed --purge' requires a non-empty ID")
     if command == "import" and args.prune_unclaimed and not args.force:
         raise UsageError("--prune-unclaimed only applies together with --force")
-    if command == "export" and operands[0] == "-" and not args.print_secrets:
-        raise UsageError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
+    if command == "export" and operands[0] == "-" and not (args.print_secrets or args.encrypt):
+        raise UsageError("exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a file path")
 
 
 def validate(args: argparse.Namespace, translated: Sequence[str]) -> None:

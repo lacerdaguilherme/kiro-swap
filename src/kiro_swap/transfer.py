@@ -1,7 +1,9 @@
 """export and import of accounts (UC-09, FR-08).
 
 An export file is plain JSON holding every login row of the chosen accounts, so it
-is written 0600 and `-` (stdout) needs `print_secrets=True`. Import validates the
+is written 0600 and `-` (stdout) needs `print_secrets=True`. With `encrypt=True` the JSON is sealed under the
+passphrase (KSWAP_PASSPHRASE or the keyring; see crypt.py): stdout is then safe to print, and `import` opens
+a sealed file by itself with the same passphrase. Import validates the
 WHOLE file before it writes anything (all or nothing), keeps only allowlisted rows,
 and without `force` skips accounts that already exist. The format is in docs/formats.md.
 
@@ -22,8 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
-from . import paths, runs, settings
-from .exceptions import ConfigError, DbError, MixedTokenTypes, StoreError, ValidationError
+from . import crypt, keysource, paths, runs, settings
+from .exceptions import ConfigError, DbError, EncryptionKeyMissing, MixedTokenTypes, StoreError, ValidationError
 from .fsutil import atomic_write_text
 from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
@@ -47,6 +49,7 @@ class ExportSummary:
     count: int
     path: str | None  # None when the export went to stdout
     warning: str | None  # the caller prints it on stderr
+    encrypted: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,16 +137,19 @@ def export_accounts(
     kiro_db: Path | None = None,
     full: bool = False,
     cache: UsageCache | None = None,
+    encrypt: bool = False,
 ) -> ExportSummary:
     """Write every account (or just `account`) to `out`; `-` or None means stdout.
 
     The slot files are the source, except for the active account: when `kiro_db` holds that
     account's login with a token as new or newer, that one is exported (the file is a login for
     another machine, so a stale token is what would be carried). The database is only read.
-    `full` adds the settings, the last credit readings (from `cache`) and the active number."""
+    `full` adds the settings, the last credit readings (from `cache`) and the active number.
+    `encrypt` seals the file with the passphrase (EncryptionKeyMissing / EncryptionUnavailable before anything is written)."""
     to_stdout = out is None or str(out) == STDOUT
-    if to_stdout and not print_secrets:
-        raise ValidationError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
+    if to_stdout and not (print_secrets or encrypt):
+        raise ValidationError("exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a file path")
+    passphrase = _export_passphrase() if encrypt else None
     roster = store.load()
     if not roster.accounts:
         raise ConfigError("no accounts to export: none are managed yet")
@@ -155,14 +161,26 @@ def export_accounts(
                 item["usage"] = reading
     envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), **(_full_extras(roster) if full else {}), "accounts": entries}
     text = json.dumps(envelope, indent=2, ensure_ascii=False) + "\n"
+    if passphrase is not None:
+        text = crypt.seal_with_passphrase(text.encode("utf-8"), passphrase)
     if to_stdout:
         (stdout or sys.stdout).write(text)
-        return ExportSummary(len(chosen), None, _STDOUT_WARNING)
+        return ExportSummary(len(chosen), None, None if encrypt else _STDOUT_WARNING, encrypt)
     try:
         atomic_write_text(Path(out), text)
     except OSError as exc:
         raise ValidationError(f"cannot write {out}: {exc.strerror or exc}") from exc
-    return ExportSummary(len(chosen), str(out), None)
+    return ExportSummary(len(chosen), str(out), None, encrypt)
+
+
+def _export_passphrase() -> str:
+    """The passphrase that seals (or opens) an export; the backend and the passphrase are checked before any work."""
+    crypt.require_backend()
+    found = keysource.find()
+    if found is None:
+        raise EncryptionKeyMissing(
+            f"an encrypted export needs a passphrase: set {keysource.ENV_PASSPHRASE} (the same one opens the file on import)")
+    return found.value
 
 
 # --- import: validate everything first ------------------------------------------------
@@ -313,8 +331,20 @@ def _read_file(src: Path) -> _Bundle:
     return _parse(text, str(src))
 
 
+def _unseal(text: str, label: str) -> str:
+    try:
+        return crypt.open_with_passphrase(text, _export_passphrase()).decode("utf-8")
+    except EncryptionKeyMissing:
+        raise EncryptionKeyMissing(f"{label} is encrypted: set {keysource.ENV_PASSPHRASE} to the passphrase it was exported with") from None
+    except UnicodeDecodeError:
+        raise ValidationError(f"{label} does not hold UTF-8 text") from None
+
+
 def _parse(text: str, label: str) -> _Bundle:
-    """The accounts of an export's text, all validated; `label` names the source in messages."""
+    """The accounts of an export's text, all validated; `label` names the source in messages.
+    A sealed export is opened first with the passphrase (KSWAP_PASSPHRASE or the keyring)."""
+    if crypt.is_sealed(text):
+        text = _unseal(text, label)
     try:
         raw = json.loads(text)
     except ValueError as exc:

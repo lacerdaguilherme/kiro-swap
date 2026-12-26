@@ -4,7 +4,9 @@ Everything here carries a `schemaVersion`. For `--json` output the rule is: **fi
 
 ## Export file
 
-Written by `kswap export PATH` (or `-` for stdout, which needs `--print-secrets`) and read by `kswap import PATH` (or `-` for stdin). It is **plain JSON holding the login rows of every exported account**: treat it as a credential. A file is written atomically with mode `0600` and is never written through a symlink.
+`kswap export --encrypt` writes the same document sealed: an envelope with a `kdf` object, see [Encryption at rest](#encryption-at-rest-optional). `kswap import` detects it by its `kswapEncrypted` field and opens it with the passphrase (`KSWAP_PASSPHRASE` or the keyring); everything below describes the document inside.
+
+Written by `kswap export PATH` (or `-` for stdout, which needs `--print-secrets` or `--encrypt`) and read by `kswap import PATH` (or `-` for stdin). It is **plain JSON holding the login rows of every exported account**: treat it as a credential. A file is written atomically with mode `0600` and is never written through a symlink.
 
 ```json
 {

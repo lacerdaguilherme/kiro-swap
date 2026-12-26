@@ -14,6 +14,7 @@ All notable changes to kiro-swap. The format follows [Keep a Changelog](https://
 - Settings `backups.mode` (`full` or `accounts`: copy only the login rows) and `backups.maxAgeDays` (expire old backups; `0` never). The defaults keep the old behavior.
 - `import --prune-unclaimed`.
 - `docs/formats.md`, `CONTRIBUTING.md` and issue templates.
+- `kswap export --encrypt`: the export sealed under the passphrase (stdout needs no `--print-secrets`); `import` detects a sealed file and opens it.
 
 ### Changed
 - `import --force` refuses, instead of silently deleting older `unclaimed` copies, when the copies it keeps would not fit in the cap of 5; add `--prune-unclaimed` to let the oldest go.
