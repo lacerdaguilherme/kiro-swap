@@ -2280,3 +2280,7 @@ msgstr "{name} não pôde ser aberto ({reason}); foi movido para {where} e nada 
 #: encryption.py
 msgid "some files are already sealed but encryption.json is gone: restore encryption.json from a copy (a new key would shut those files for good)"
 msgstr "alguns arquivos já estão selados, mas o encryption.json sumiu: restaure o encryption.json de uma cópia (uma chave nova fecharia esses arquivos para sempre)"
+
+#: retry.py
+msgid "the standard input is larger than {limit} bytes; the command got only the first {limit} bytes"
+msgstr "a entrada padrão é maior que {limit} bytes; o comando recebeu só os primeiros {limit} bytes"

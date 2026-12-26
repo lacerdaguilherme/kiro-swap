@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -198,6 +199,51 @@ def test_next_available_can_be_the_strategy(world):
 # --- the pieces ---------------------------------------------------------------------------------------------
 
 
+def _stdin_of(tmp_path, text: bytes) -> int:
+    path = tmp_path / "stdin.txt"
+    path.write_bytes(text)
+    return os.open(path, os.O_RDONLY)
+
+
+def test_the_retry_gets_the_same_standard_input_as_the_first_run(world, tmp_path):
+    _kiro(world, exhausted("a", reads_stdin=True), healthy("b", reads_stdin=True))
+    fd = _stdin_of(tmp_path, b"write a haiku\n")
+    try:
+        assert retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS) == 0
+    finally:
+        os.close(fd)
+    assert [c["stdin"] for c in user_calls(world.cli_dir)] == ["write a haiku\n", "write a haiku\n"]
+
+
+def test_a_run_that_does_not_read_its_standard_input_still_ends(world, tmp_path):
+    _kiro(world, healthy("a"))
+    fd = _stdin_of(tmp_path, b"x" * 300_000)  # more than a pipe holds, and nobody reads it
+    try:
+        assert retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS) == 0
+    finally:
+        os.close(fd)
+
+
+def test_a_standard_input_over_the_limit_is_cut_and_said(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(retry, "MAX_STDIN_BYTES", 10)
+    _kiro(world, exhausted("a", reads_stdin=True), healthy("b", reads_stdin=True))
+    fd = _stdin_of(tmp_path, b"0123456789ABCDEF")
+    try:
+        retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS)
+    finally:
+        os.close(fd)
+    assert [c["stdin"] for c in user_calls(world.cli_dir)] == ["0123456789"] * 2
+    assert any("larger than" in n for n in notes) and sum("larger than" in n for n in notes) == 1
+
+
+def test_a_terminal_is_left_to_the_child(world, monkeypatch):
+    _kiro(world, healthy("a"))
+    monkeypatch.setattr(retry.os, "isatty", lambda fd: True)
+    seen = []
+    ctx = _ctx(world, child=lambda argv, env, stdin: seen.append(stdin) or (0, ""))
+    assert retry.exec_with_retry(ctx, ARGS) == 0 and seen == [None]
+
+
 def test_hit_limit_needs_exit_one_and_the_name_even_inside_color_codes():
     assert retry.hit_limit(1, "x\x1b[31mUsageLimitReachedError\x1b[0m") is True
     assert retry.hit_limit(0, "UsageLimitReachedError") is False
@@ -209,17 +255,37 @@ def test_run_child_passes_stderr_through_and_keeps_its_tail(capfd, tmp_path):
     script.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('x' * 100000 + 'END')\nsys.exit(3)\n")
     script.chmod(0o755)
 
-    code, tail = retry.run_child([str(script)], {})
+    code, tail = retry.run_child([str(script)], {}, None)
 
     assert code == 3 and tail.endswith("END") and len(tail) <= retry.TAIL_BYTES
     assert capfd.readouterr().err.endswith("END")  # all of it went through
+
+
+def test_run_child_does_not_hang_when_the_reader_of_stderr_is_gone(tmp_path, monkeypatch):
+    class Closed:
+        def write(self, data):
+            raise BrokenPipeError
+
+        flush = write
+
+    class Err:
+        buffer = Closed()
+
+    script = tmp_path / "noisy"
+    script.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('x' * 300000 + 'END')\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(retry.sys, "stderr", Err())
+
+    code, tail = retry.run_child([str(script)], {}, None)  # would block on a full pipe if nobody drained it
+
+    assert code == 0 and tail.endswith("END")
 
 
 def test_run_child_reports_a_command_that_cannot_start(tmp_path):
     from kiro_swap.exceptions import KiroCliError
 
     with pytest.raises(KiroCliError, match="cannot run kiro-cli"):
-        retry.run_child([str(tmp_path / "missing")], {})
+        retry.run_child([str(tmp_path / "missing")], {}, None)
 
 
 def test_run_child_waits_through_ctrl_c(tmp_path, monkeypatch):
@@ -237,7 +303,7 @@ def test_run_child_waits_through_ctrl_c(tmp_path, monkeypatch):
 
     monkeypatch.setattr(retry.subprocess.Popen, "wait", wait)
 
-    assert retry.run_child([str(script)], {})[0] == 0
+    assert retry.run_child([str(script)], {}, None)[0] == 0
 
 
 # --- the command line -----------------------------------------------------------------------------------------

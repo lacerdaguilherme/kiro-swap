@@ -36,7 +36,7 @@ if args[:3] == ["chat", "--no-interactive", "/usage"]:
     print("Overages: Disabled")
     sys.exit(0)
 with open(os.path.join(here, "calls.jsonl"), "a") as fh:
-    fh.write(json.dumps({{"argv": args, "token": token}}) + "\\n")
+    fh.write(json.dumps({{"argv": args, "token": token, "stdin": sys.stdin.read() if spec.get("reads_stdin") else None}}) + "\\n")
 sys.stdout.write(spec.get("stdout", "") + "\\n")
 sys.stderr.write(spec.get("stderr", ""))
 sys.exit(spec.get("rc", 0))

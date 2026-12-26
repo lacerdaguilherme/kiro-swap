@@ -8,9 +8,11 @@ live login back to its slot, and keeps the backup and unclaimed rules), and the 
 came: `--resume` is never added. Each account is tried at most once, so the loop ends; when no account is left
 the last exit code and stderr are the result.
 
-stdin and stdout are the user's own; stderr is passed through as it arrives and only its tail is kept to look
-for the marker. That makes this command for non-interactive use (`chat --no-interactive ...`): an interactive
-session should use `kswap run` or a plain kiro-cli.
+stdout is the user's own and so is stdin when it is a terminal. A piped or redirected stdin is read once, kept
+(up to MAX_STDIN_BYTES) and given to every run, so the run as the next account gets the same input as the first.
+stderr is passed through as it arrives and only its tail is kept to look for the marker. That makes this command
+for non-interactive use (`chat --no-interactive ...`): an interactive session should use `kswap run` or a plain
+kiro-cli.
 
 The `auto` cooldown does not hold a retry back (kiro-cli itself refused the account, the same case in which
 `auto` does not wait), but the switch is recorded, so a later `auto` honors its cooldown from here.
@@ -18,6 +20,7 @@ The `auto` cooldown does not hold a retry back (kiro-cli itself refused the acco
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -40,7 +43,9 @@ TAIL_BYTES = 64 * 1024
 STRATEGIES = ("best", "next-available")
 DEFAULT_STRATEGY = "best"
 
-ChildRunner = Callable[[Sequence[str], Mapping[str, str]], "tuple[int, str]"]
+MAX_STDIN_BYTES = 64 * 1024 * 1024  # what a piped stdin may hold to be given again to the next run
+
+ChildRunner = Callable[[Sequence[str], Mapping[str, str], "StdinTee | None"], "tuple[int, str]"]
 Notify = Callable[[str], None]
 
 
@@ -49,15 +54,83 @@ def hit_limit(code: int, stderr_tail: str) -> bool:
     return code == 1 and LIMIT_MARK in strip_ansi(stderr_tail)
 
 
-def run_child(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
-    """Run `argv` with the user's stdin and stdout; stderr goes to ours as it arrives. Returns (exit code, the tail of stderr)."""
+class StdinTee:
+    """A piped stdin read once and given again to every run: a thread reads the descriptor into a buffer, and each
+    run gets the buffer from its start through a pipe, then whatever arrives later, until the end of the input.
+
+    Past `limit` bytes it stops reading: the runs then see the end of the input there (`overflowed` says so)."""
+
+    def __init__(self, fd: int, limit: int | None = None) -> None:
+        self._fd, self._limit = fd, MAX_STDIN_BYTES if limit is None else limit
+        self._data = bytearray()
+        self._done = False
+        self.overflowed = False
+        self._cond = threading.Condition()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        while True:
+            try:
+                chunk = os.read(self._fd, 65536)
+            except OSError:
+                chunk = b""
+            with self._cond:
+                room = self._limit - len(self._data)
+                self._data += chunk[:max(room, 0)]
+                self.overflowed = self.overflowed or len(chunk) > room
+                self._done = self._done or not chunk or self.overflowed
+                self._cond.notify_all()
+                if self._done:
+                    return
+
+    def wake(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+    def feed(self, sink, stop: threading.Event) -> None:
+        """Write the whole input to `sink` as it comes, then close it; ends early when the run is over (`stop`)."""
+        sent = 0
+        try:
+            while True:
+                with self._cond:
+                    self._cond.wait_for(lambda: stop.is_set() or self._done or len(self._data) > sent)
+                    chunk = bytes(self._data[sent:sent + 65536])
+                    finished = self._done and not chunk
+                if stop.is_set() or finished:
+                    return
+                sink.write(chunk)
+                sink.flush()
+                sent += len(chunk)
+        except OSError:  # the child closed its stdin or exited
+            return
+        finally:
+            try:
+                sink.close()
+            except OSError:
+                pass
+
+
+def tee_for(fd: int) -> StdinTee | None:
+    """A tee for `fd` unless it is a terminal (or not open), which the child keeps using directly."""
     try:
-        child = subprocess.Popen(list(argv), env=dict(env), stderr=subprocess.PIPE)
+        return None if os.isatty(fd) else StdinTee(fd)
+    except OSError:
+        return None
+
+
+def run_child(argv: Sequence[str], env: Mapping[str, str], stdin: StdinTee | None = None) -> tuple[int, str]:
+    """Run `argv`; stdout goes to ours, stderr as it arrives, stdin from `stdin` (None: ours). Returns (exit code, the tail of stderr)."""
+    try:
+        child = subprocess.Popen(list(argv), env=dict(env), stderr=subprocess.PIPE, stdin=None if stdin is None else subprocess.PIPE)
     except OSError as exc:
         raise KiroCliError(_("cannot run kiro-cli: {strerror}", strerror=exc.strerror or exc)) from None
     tail = bytearray()
     pump = threading.Thread(target=_pump, args=(child, tail), daemon=True)
     pump.start()
+    stop = threading.Event()
+    feeder = None if stdin is None else threading.Thread(target=stdin.feed, args=(child.stdin, stop), daemon=True)
+    if feeder is not None:
+        feeder.start()
     with runs.forward_signals(child):
         while True:
             try:
@@ -65,16 +138,24 @@ def run_child(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
                 break
             except KeyboardInterrupt:  # Ctrl-C reached the child as well: wait for it
                 continue
+    stop.set()
+    if stdin is not None and feeder is not None:
+        stdin.wake()
+        feeder.join()
     pump.join()
     return code, tail.decode(errors="replace")
 
 
 def _pump(child: subprocess.Popen, tail: bytearray) -> None:
+    """Pass the child's stderr on and keep its tail. When our stderr is gone, go on reading so the child never blocks."""
     out = getattr(sys.stderr, "buffer", None)
     for chunk in iter(lambda: child.stderr.read1(4096), b""):
         if out is not None:
-            out.write(chunk)
-            out.flush()
+            try:
+                out.write(chunk)
+                out.flush()
+            except (OSError, ValueError):  # a closed pipe or file: nobody is listening any more
+                out = None
         tail += chunk
         del tail[:-TAIL_BYTES]
 
@@ -89,6 +170,7 @@ class ExecContext:
     backups: Mapping[str, object] = field(default_factory=dict)  # settings.backup_options()
     strategy: str = DEFAULT_STRATEGY
     child: ChildRunner = run_child
+    stdin_fd: int = 0
     notify: Notify = lambda message: print(f"kswap: {message}", file=sys.stderr)
 
 
@@ -130,8 +212,13 @@ def exec_with_retry(ctx: ExecContext, args: Sequence[str]) -> int:
         raise ConfigError(_("No accounts are managed yet; run `kswap add` first"))
     env = runs.child_env(ctx.base_env)
     failed: dict[int, Account] = {}
+    tee = tee_for(ctx.stdin_fd)
+    warned = False
     while True:
-        code, tail = ctx.child([str(ctx.cli), *args], env)
+        code, tail = ctx.child([str(ctx.cli), *args], env, tee)
+        if tee is not None and tee.overflowed and not warned:
+            warned = True
+            ctx.notify(_("the standard input is larger than {limit} bytes; the command got only the first {limit} bytes", limit=MAX_STDIN_BYTES))
         if not hit_limit(code, tail):
             return code
         owner = _live_owner(ctx)
