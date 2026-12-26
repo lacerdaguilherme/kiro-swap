@@ -16,7 +16,19 @@ import time
 import pytest
 from helpers_cli import cli_world
 
-pytest.importorskip("curses")
+curses = pytest.importorskip("curses")
+
+
+def _has_terminfo(name: str = "xterm") -> bool:
+    """A minimal distribution (an Alpine container, say) may ship no terminfo: the dashboard then says so and exits 1."""
+    try:
+        curses.setupterm(name, os.open(os.devnull, os.O_WRONLY))
+    except curses.error:
+        return False
+    return True
+
+
+pytestmark = pytest.mark.skipif(not _has_terminfo(), reason="no terminfo entry for xterm on this system")
 
 DEADLINE = 15.0
 
