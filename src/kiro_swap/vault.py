@@ -103,6 +103,9 @@ def read_text(path: Path, root: Path) -> str:
         return text
     cipher = cipher_for(root)
     if cipher is None:
+        again = Path(path).read_text(encoding="utf-8")  # `disable` may have opened the file and removed the state between the reads
+        if not crypt.is_sealed(again):
+            return again
         raise EncryptionError(_("{name} is encrypted but {state_name} is gone; restore {state_name} from a copy",
                                 name=Path(path).name, state_name=STATE_NAME))
     try:

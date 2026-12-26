@@ -144,3 +144,10 @@ def test_a_switch_through_the_command_line_uses_the_settings(tmp_path, monkeypat
 
     (backup,) = (w.root / "backups").iterdir()
     assert _tables(backup) == {"auth_kv", "state"}
+
+
+def test_a_backup_with_an_impossible_date_in_its_name_does_not_stop_the_expiry(db, tmp_path):
+    folder = tmp_path / "bk"
+    _seed(folder, "20269999-999999", "20200101-000000")
+    result = kirodb.swap_account_rows(db, lambda _r: sample_rows("b"), backup_dir=folder, backups_keep=1, backups_max_age_days=1)
+    assert result.changed and "data-20269999-999999.sqlite3" in _names(folder)  # no date, no age: it stays

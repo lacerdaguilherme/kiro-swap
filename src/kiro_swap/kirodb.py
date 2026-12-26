@@ -340,12 +340,17 @@ def _prune(backup_dir: Path, keep: int, protected: Path, max_age_days: int = 0) 
     if max_age_days > 0:
         cutoff = _now() - timedelta(days=max_age_days)
         for path in found[: max(keep, BACKUP_FLOOR)]:
-            if path != protected and _backup_time(path) < cutoff:
+            stamp = _backup_time(path)
+            if path != protected and stamp is not None and stamp < cutoff:
                 path.unlink(missing_ok=True)
 
 
-def _backup_time(path: Path) -> datetime:
-    return datetime.strptime(_backup_key(path)[0], "%Y%m%d-%H%M%S")
+def _backup_time(path: Path) -> datetime | None:
+    """When the backup was made, from its name; None when the name holds a date that does not exist (it has no age)."""
+    try:
+        return datetime.strptime(_backup_key(path)[0], "%Y%m%d-%H%M%S")
+    except ValueError:
+        return None
 
 
 def _copy_database(db: Path, target: sqlite3.Connection) -> None:

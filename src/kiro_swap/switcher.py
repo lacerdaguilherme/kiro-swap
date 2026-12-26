@@ -105,7 +105,10 @@ class _Pick:
 
 
 def has_login(store: Store, account: Account) -> bool:
-    """True when the account's slot holds a token (an unreadable slot is not switchable)."""
+    """True when the account's slot holds a token (an unreadable slot is not switchable).
+
+    No passphrase, or a wrong one, is raised: it is not that the account has no login."""
+    store.cipher()
     try:
         return store.read_slot(account).token_type is not None
     except KswapError:

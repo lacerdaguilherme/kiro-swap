@@ -110,3 +110,24 @@ def test_a_wrong_passphrase_is_still_an_error_for_the_unclaimed_list_not_a_list_
     monkeypatch.setenv("KSWAP_PASSPHRASE", "another passphrase entirely")
     with pytest.raises(WrongPassphrase):
         store.list_unclaimed()
+
+
+def test_a_reader_that_meets_the_end_of_disable_between_its_two_reads_gets_the_plain_file(crypto, tmp_path, monkeypatch):
+    store = make_store(tmp_path, 1)
+    account = store.load().accounts[1]
+    encryption.enable(tmp_path)
+    sealed_text = (tmp_path / "credentials" / f"{account.id}.json").read_text()
+    plain = encryption.disable(tmp_path) and (tmp_path / "credentials" / f"{account.id}.json")
+    reads = iter([sealed_text])  # the first read still saw the sealed file; the state is gone by the time of the second
+    real = type(plain).read_text
+    monkeypatch.setattr(type(plain), "read_text", lambda self, *a, **k: next(reads, None) or real(self, *a, **k))
+    assert store.read_slot(account) == make_rows("client-1")
+
+
+def test_a_sealed_file_without_a_state_is_still_an_error(crypto, tmp_path):
+    store = make_store(tmp_path, 1)
+    account = store.load().accounts[1]
+    encryption.enable(tmp_path)
+    (tmp_path / "encryption.json").unlink()
+    with pytest.raises(Exception, match="encryption.json is gone"):
+        store.read_slot(account)
