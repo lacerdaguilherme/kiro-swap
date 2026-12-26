@@ -330,6 +330,29 @@ def write_back(store: Store, account: Account) -> list[str]:
         return [f"the login was not saved to account {account.number}: {problem}; it was kept in unclaimed ({stash.id})"]
 
 
+def profile_has_login(account: Account) -> bool:
+    """Whether the account's run profile holds login rows in its database. Read-only; False when unreadable."""
+    db = _profile_db(account)
+    try:
+        return db.is_file() and bool(kirodb.read_account_rows(db).auth_kv)
+    except KswapError:
+        return False
+
+
+def scrub_profile(store: Store, account: Account) -> list[str]:
+    """With encryption at rest on, take the login out of the account's run profile once it is safe in the slot
+    (call it after `write_back`, with the run lock held). kiro-cli opens the profile's database as plain SQLite,
+    so the only way to keep a login out of it at rest is to remove it; the next run puts the slot's login back.
+    Returns warnings; encryption off means nothing is touched."""
+    if store.cipher() is None:
+        return []
+    try:
+        kirodb.swap_account_rows(_profile_db(account), lambda rows: AccountRows() if rows.auth_kv else None)
+    except KswapError as exc:
+        return [f"the login stays in plain text in the profile of {_label(account)}: {exc}"]
+    return []
+
+
 def remove_profile(account: Account) -> None:
     """Delete the account's profile and lock file (a symlink inside is unlinked, never followed).
 
@@ -422,4 +445,5 @@ def run_account(
         finally:
             if not live:
                 warnings.extend(write_back(store, current))
+                warnings.extend(scrub_profile(store, current))
     return RunResult(code, "live" if live else "profile", tuple(warnings))

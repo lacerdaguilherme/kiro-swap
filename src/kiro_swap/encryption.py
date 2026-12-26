@@ -18,12 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
-from . import crypt, keysource, vault
+from . import crypt, keysource, runs, vault
 from .kirodb import BACKUP_SEALED_SUFFIX, BACKUP_RE
-from .exceptions import EncryptionError, EncryptionKeyMissing, KswapError
+from .exceptions import AccountBusy, EncryptionError, EncryptionKeyMissing, KswapError
 from .fsutil import atomic_write_bytes, ensure_dir
+from .models import Account
 from .locking import FileLock
-from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR
+from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR, Store
 
 GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS = "credentials", "unclaimed", "backups"
 GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS)
@@ -42,6 +43,7 @@ class Status:
     key_source: str | None  # "env" or "keyring"; None: no passphrase is available
     key_ok: bool | None  # the passphrase opens the data key; None while encryption is off or there is no passphrase
     files: Mapping[str, Counts]
+    profiles_with_login: int = 0  # `kswap run` profiles whose database still holds a login in plain SQLite
 
     @property
     def healthy(self) -> bool:
@@ -59,6 +61,8 @@ class Change:
     key_source: str | None
     new_key: bool  # enable made a new passphrase in the keyring (the caller tells the user where it is)
     files: Mapping[str, Counts]
+    profiles: int = 0  # run profiles whose login was taken out of their database (it is in the sealed slot)
+    notes: tuple[str, ...] = ()  # warnings of that step
 
 
 # --- the files --------------------------------------------------------------------------------
@@ -110,6 +114,37 @@ def _counts(root: Path) -> dict[str, Counts]:
     return {group: Counts(sealed[group], plain[group]) for group in GROUPS}
 
 
+# --- run profiles ---------------------------------------------------------------------------------
+
+
+def _profiles_with_login(root: Path) -> list[Account]:
+    """The accounts whose `kswap run` profile database holds a login. Never raises: an unreadable roster means none."""
+    try:
+        roster = Store(root).load()
+    except KswapError:
+        return []
+    return [a for a in roster.accounts.values() if runs.profile_has_login(a)]
+
+
+def _scrub_profiles(root: Path) -> tuple[int, tuple[str, ...]]:
+    """Take the logins out of the run profiles that no run is using, after saving each to its slot first.
+
+    kiro-cli opens a profile's database as plain SQLite, so it cannot be sealed; instead the login leaves it (the
+    next `kswap run` puts the slot's back). A profile in use is skipped and said so."""
+    store, notes, done = Store(root), [], 0
+    for account in _profiles_with_login(root):
+        try:
+            with runs.RunLock(account):
+                notes += runs.write_back(store, account)
+                notes += runs.scrub_profile(store, account)
+                done += not runs.profile_has_login(account)
+        except AccountBusy:
+            notes.append(f"account {account.number}: a `kswap run` is in progress, its profile keeps the login in plain text until it ends; run `kswap encryption enable` again then")
+        except KswapError as exc:
+            notes.append(f"account {account.number}: its profile keeps the login in plain text ({exc})")
+    return done, tuple(notes)
+
+
 # --- status -------------------------------------------------------------------------------------
 
 
@@ -133,7 +168,8 @@ def status(root: Path, environ: Mapping[str, str] | None = None) -> Status:
             key_ok = True
         except EncryptionError:
             key_ok = False
-    return Status(state is not None, backend, None if found is None else found.source, key_ok, _counts(root))
+    return Status(state is not None, backend, None if found is None else found.source, key_ok, _counts(root),
+                  len(_profiles_with_login(root)))
 
 
 # --- converting one file ----------------------------------------------------------------------
@@ -234,7 +270,8 @@ def enable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
     with FileLock(root / LOCK_NAME):
         cipher, source, new_key = _start(root, environ)
         done, skipped = _convert_all(root, _seal, cipher)
-        return Change(True, done, skipped, source, new_key, _counts(root))
+    scrubbed, notes = _scrub_profiles(root)  # outside the lock: the write-back takes it itself
+    return Change(True, done, skipped, source, new_key, _counts(root), scrubbed, notes)
 
 
 def disable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
@@ -264,6 +301,7 @@ def status_to_json(result: Status) -> dict[str, Any]:
         "keySource": result.key_source,
         "keyOk": result.key_ok,
         "files": {name: {"sealed": c.sealed, "plain": c.plain} for name, c in result.files.items()},
+        "profilesWithLogin": result.profiles_with_login,
     }
 
 
@@ -279,6 +317,7 @@ def format_status(result: Status) -> str:
              f"Backend (cryptography): {'installed' if result.backend else 'missing, install kiro-swap[encryption]'}",
              f"Passphrase: {_key_line(result)}"]
     lines += [f"{name}: {c.sealed} sealed, {c.plain} plain" for name, c in result.files.items()]
+    lines.append(f"Run profiles whose database holds a plain login: {result.profiles_with_login}")
     lines.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
     return "\n".join(lines)
 
@@ -290,6 +329,9 @@ def format_change(result: Change) -> str:
     if result.new_key:
         notes.append("A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these logins "
                      "(you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap account default` shows it")
+    if result.profiles:
+        notes.append(f"{result.profiles} `kswap run` profile(s): the login was taken out of the profile's database (it is in the sealed slot; the next run puts it back)")
+    notes += result.notes
     if result.enabled:
         notes.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
     return "\n".join(notes)

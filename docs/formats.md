@@ -194,10 +194,10 @@ A sealed file is one line of JSON, an envelope: `{"kswapEncrypted": 1, "nonce": 
 
 ```json
 {"schemaVersion": 1, "enabled": true, "backendInstalled": true, "keySource": "env", "keyOk": true,
- "files": {"credentials": {"sealed": 2, "plain": 0}, "unclaimed": {"sealed": 1, "plain": 0}, "backups": {"sealed": 1, "plain": 0}}}
+ "files": {"credentials": {"sealed": 2, "plain": 0}, "unclaimed": {"sealed": 1, "plain": 0}, "backups": {"sealed": 1, "plain": 0}}, "profilesWithLogin": 0}
 ```
 
-`keySource` is `env`, `keyring` or `null` (no passphrase found); `keyOk` is whether it opens the data key (`null` while encryption is off or there is no passphrase). The exit code is `1` when encryption is on and the data cannot be opened.
+`profilesWithLogin` counts the `kswap run` profiles whose database still holds a login (kiro-cli opens it as plain SQLite, so it cannot be sealed; the login is removed from it after each run and by `enable`). `keySource` is `env`, `keyring` or `null` (no passphrase found); `keyOk` is whether it opens the data key (`null` while encryption is off or there is no passphrase). The exit code is `1` when encryption is on and the data cannot be opened.
 
 ## Files kswap keeps
 
