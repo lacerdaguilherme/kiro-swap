@@ -27,6 +27,7 @@ from .locking import FileLock
 from .models import normalize_alias
 from .strategy import REASON_ALREADY_ACTIVE, REASON_NO_TARGET, REASON_ONE_ACCOUNT, REASON_SWITCHED
 from .textsafe import printable
+from .usage import parse_timestamp
 from .i18n import N_, _
 
 SCHEMA_VERSION = 1
@@ -203,6 +204,14 @@ def _differs(old: IdeLogin | None, incoming: IdeLogin) -> bool:
     return old is not None and bool(old.refresh_tokens) and old.refresh_tokens != incoming.refresh_tokens
 
 
+def _is_refresh(old: IdeLogin, incoming: IdeLogin) -> bool:
+    """True when `incoming` is provably the same login renewed: the same owner proof and a strictly later expiresAt."""
+    if old.proof is None or old.proof != incoming.proof:
+        return False
+    before, after = parse_timestamp(old.expires_at), parse_timestamp(incoming.expires_at)
+    return before is not None and after is not None and after > before
+
+
 def _refuse_another_user(plan: _Plan, old: IdeLogin | None, live: IdeLogin, alias: str | None) -> None:
     """A login that proves to be an account (same start URL and client) but holds another refresh token, saved under
     another alias: very likely another user of the same client. Its proof is the same, so it cannot be a second
@@ -215,8 +224,10 @@ def _refuse_another_user(plan: _Plan, old: IdeLogin | None, live: IdeLogin, alia
 
 
 def _keep_replaced(store: IdeStore, old: IdeLogin | None, live: IdeLogin, account: IdeAccount, notes: list[str] | None) -> None:
-    """Before a slot is overwritten by a login with another refresh token, keep the old one in unclaimed."""
-    if _differs(old, live):
+    """Before a slot is overwritten by a login with another refresh token, keep the old one in unclaimed.
+    A provable refresh of the same login is not kept: the old token is superseded, and copies of it would push
+    the logins of other users out of the capped unclaimed folder."""
+    if old is not None and _differs(old, live) and not _is_refresh(old, live):
         stash = store.stash_unclaimed(old)
         if notes is not None:
             notes.append(_("the login that {label} held (another refresh token) was kept in unclaimed ({id})", label=label(account), id=stash.id))

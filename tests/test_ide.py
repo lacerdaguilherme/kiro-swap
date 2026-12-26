@@ -75,16 +75,38 @@ def test_add_again_refreshes_the_account_and_keeps_its_alias(w):
     assert len(w.store.load().accounts) == 1
 
 
-def test_add_again_with_another_refresh_token_keeps_the_old_slot_in_unclaimed(w):
-    """Rotation is normal, so it is allowed; but the login the slot held is never lost without a copy."""
+def test_add_again_with_a_later_expiry_is_a_refresh_and_keeps_no_copy(w):
+    """The same login renewed (same proof, later expiresAt) replaces the slot silently: the old token is superseded."""
     first = _add(w, "a", alias="work")
     _live(w, "a", refresh="ROTATED", expires="2031-01-01T00:00:00Z")
+    notes: list[str] = []
+    ide.add_login(w.store, w.cache, notes=notes)
+    assert w.store.unclaimed_count() == 0 and notes == []
+    assert w.store.read_slot(first).files["kiro-auth-token.json"]["refreshToken"] == "ROTATED"
+
+
+@pytest.mark.parametrize("expires", ["2030-01-01T00:00:00Z", "2029-01-01T00:00:00Z", "garbage"])
+def test_add_again_with_another_refresh_token_that_is_not_later_keeps_the_old_slot_in_unclaimed(w, expires):
+    """Nothing proves a refresh (same or earlier expiry): it may be another user of the client, so the old login is kept."""
+    first = _add(w, "a", alias="work")
+    _live(w, "a", refresh="ROTATED", expires=expires)
     notes: list[str] = []
     ide.add_login(w.store, w.cache, notes=notes)
     [kept] = (w.root / "unclaimed").glob("*.json")
     assert "FAKE-REFRESH-a" in kept.read_text() and w.store.unclaimed_count() == 1
     assert len(notes) == 1 and kept.stem in notes[0] and "work" in notes[0]
     assert w.store.read_slot(first).files["kiro-auth-token.json"]["refreshToken"] == "ROTATED"
+
+
+def test_many_refreshes_never_push_other_logins_out_of_unclaimed(w):
+    _add(w, "a", alias="work")
+    _live(w, "a", refresh="BOBS")  # another login over the slot, same expiry: kept
+    ide.add_login(w.store, w.cache)
+    [kept] = (w.root / "unclaimed").glob("*.json")
+    for n in range(8):
+        _live(w, "a", refresh=f"ROTATED-{n}", expires=f"203{n % 10}-06-01T00:00:00Z")
+        ide.add_login(w.store, w.cache)
+    assert [p.name for p in (w.root / "unclaimed").glob("*.json")] == [kept.name] and "FAKE-REFRESH-a" in kept.read_text()
 
 
 def test_add_again_with_the_same_refresh_token_keeps_nothing(w):
@@ -314,9 +336,16 @@ def test_switch_saves_the_renewed_live_token_in_the_leaving_slot(w, tmp_path):
     assert read_file(w.cache, "kiro-auth-token.json")["amplitudeDeviceId"] == DEVICE_ID  # the machine's id stays
 
 
-def test_switch_keeps_the_slot_it_overwrites_in_unclaimed_when_the_refresh_token_differs(w, tmp_path):
+def test_switch_saves_a_refreshed_live_login_without_keeping_a_copy(w, tmp_path):
     _two(w)
     write_files(w.cache, login_files("a", refresh="RENEWED", expires="2031-06-01T00:00:00Z"))
+    result = ide.switch_to(w.store, w.cache, target="2", proc_root=_empty_proc(tmp_path))
+    assert w.store.unclaimed_count() == 0 and result.warnings == ()
+
+
+def test_switch_keeps_the_slot_it_overwrites_in_unclaimed_when_nothing_proves_a_refresh(w, tmp_path):
+    _two(w)
+    write_files(w.cache, login_files("a", refresh="RENEWED"))  # another refresh token, same expiry
     result = ide.switch_to(w.store, w.cache, target="2", proc_root=_empty_proc(tmp_path))
     [kept] = (w.root / "unclaimed").glob("*.json")
     assert "FAKE-REFRESH-a" in kept.read_text()
