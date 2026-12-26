@@ -198,9 +198,37 @@ def _place(roster: IdeRoster, account: IdeAccount) -> IdeRoster:
     return IdeRoster(account.number, sequence, {**roster.accounts, account.number: account})
 
 
-def _store_login(store: IdeStore, cache_dir: Path, live: IdeLogin, slot: int | None, alias: str | None, confirmed: IdeAccount | None) -> IdeAccount:
+def _differs(old: IdeLogin | None, incoming: IdeLogin) -> bool:
+    """True when `old` holds a refresh token that `incoming` does not: overwriting it would drop that login."""
+    return old is not None and bool(old.refresh_tokens) and old.refresh_tokens != incoming.refresh_tokens
+
+
+def _refuse_another_user(plan: _Plan, old: IdeLogin | None, live: IdeLogin, alias: str | None) -> None:
+    """A login that proves to be an account (same start URL and client) but holds another refresh token, saved under
+    another alias: very likely another user of the same client. Its proof is the same, so it cannot be a second
+    account; saving it here would rename the first one and overwrite its login."""
+    existing = plan.existing
+    if alias is not None and existing is not None and existing.alias not in (None, alias) and _differs(old, live):
+        raise ValidationError(_("this login matches {label}, but its refresh token is another one and --alias {alias} names someone else. "
+                                "Two users of the same Kiro IDE client cannot be told apart yet, so it cannot be saved as a second "
+                                "account. To refresh {label}, run add without --alias", label=label(existing), alias=alias))
+
+
+def _keep_replaced(store: IdeStore, old: IdeLogin | None, live: IdeLogin, account: IdeAccount, notes: list[str] | None) -> None:
+    """Before a slot is overwritten by a login with another refresh token, keep the old one in unclaimed."""
+    if _differs(old, live):
+        stash = store.stash_unclaimed(old)
+        if notes is not None:
+            notes.append(_("the login that {label} held (another refresh token) was kept in unclaimed ({id})", label=label(account), id=stash.id))
+            notes.extend(_("unclaimed IDE login {gone} was dropped to keep the newest ones", gone=gone) for gone in stash.pruned)
+
+
+def _store_login(store: IdeStore, cache_dir: Path, live: IdeLogin, slot: int | None, alias: str | None, confirmed: IdeAccount | None,
+                 notes: list[str] | None = None) -> IdeAccount:
     roster = store.load()
     plan = _plan(store, roster, live, slot)
+    previous = _slot_or_none(store, plan.existing)
+    _refuse_another_user(plan, previous, live, alias)
     if plan.replaced is not None and (confirmed is None or confirmed.id != plan.replaced.id):
         raise ConfigError(_("slot {slot} changed while waiting for the answer; nothing was changed, run add again", slot=slot))
     if idefiles.read_login(cache_dir).files != live.files:
@@ -209,7 +237,7 @@ def _store_login(store: IdeStore, cache_dir: Path, live: IdeLogin, slot: int | N
     placed = _place(roster, account)
     if alias is not None:
         placed = store.with_alias(placed, account.number, alias)
-    previous = _slot_or_none(store, plan.existing)
+    _keep_replaced(store, previous, live, account, notes)
     store.write_slot(account.id, live.for_slot())
     try:
         store.save(placed)
@@ -231,11 +259,14 @@ def _slot_or_none(store: IdeStore, account: IdeAccount | None) -> IdeLogin | Non
         return None
 
 
-def add_login(store: IdeStore, cache_dir: Path, *, slot: int | None = None, alias: str | None = None, confirm: Confirm | None = None) -> IdeAccount:
+def add_login(store: IdeStore, cache_dir: Path, *, slot: int | None = None, alias: str | None = None, confirm: Confirm | None = None,
+              notes: list[str] | None = None) -> IdeAccount:
     """Save the live IDE login as an account and make it the active one; adding it again refreshes its slot.
 
     The same login (same proof, or the same refresh token for a login without one) updates its account and
     keeps the alias. `slot` that holds ANOTHER account asks `confirm` first; without `confirm` that is an error.
+    A slot whose refresh token differs from the new login's is kept in unclaimed first (said in `notes`), and a login
+    that names another alias than the account it matches while holding another refresh token is refused.
     """
     new_alias = None if alias is None else normalize_alias(alias)
     if slot is not None and not 1 <= slot <= MAX_SLOT:
@@ -246,7 +277,7 @@ def add_login(store: IdeStore, cache_dir: Path, *, slot: int | None = None, alia
         _ask(_("Slot {slot} already holds {label}. Overwrite slot {slot}? [y/N]", slot=slot, label=label(plan.replaced)), confirm,
              hint=_("slot {slot} is used by another IDE account and is not overwritten without confirmation", slot=slot))
     with FileLock(paths.lock_file()):
-        return _store_login(store, cache_dir, live, slot, new_alias, plan.replaced)
+        return _store_login(store, cache_dir, live, slot, new_alias, plan.replaced, notes)
 
 
 # --- switch ----------------------------------------------------------------------------------------------------
@@ -312,6 +343,7 @@ class _Switch:
         previous = self.store.read_slot(owner)
         problem = idefiles.writeback_problem(live, previous)
         if problem is None:
+            _keep_replaced(self.store, previous, live, owner, self.warnings)
             self.store.write_slot(owner.id, live.for_slot())
             return
         self.warnings.append(_("the live IDE login was not saved to {label}: {problem}", label=label(owner), problem=problem))

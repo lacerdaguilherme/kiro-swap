@@ -468,7 +468,10 @@ def _ide_status(args: argparse.Namespace, rest: list[str]) -> int:
 
 
 def _ide_add(args: argparse.Namespace, rest: list[str]) -> int:
-    account = ide.add_login(IdeStore(paths.ide_root()), paths.ide_cache_dir(), slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
+    notes: list[str] = []
+    account = ide.add_login(IdeStore(paths.ide_root()), paths.ide_cache_dir(), slot=args.slot, alias=args.alias, confirm=_confirm(args.yes), notes=notes)
+    for note in notes:
+        _warn(note)
     _out(_("Saved {label}", label=ide.label(account)))
     return EXIT_OK
 

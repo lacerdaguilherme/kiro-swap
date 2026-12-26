@@ -2298,3 +2298,11 @@ msgstr "import: aplica também as configurações de uma exportação completa (
 #: transfer.py
 msgid "setting {key} was not applied: {reason}"
 msgstr "a configuração {key} não foi aplicada: {reason}"
+
+#: ide.py
+msgid "this login matches {label}, but its refresh token is another one and --alias {alias} names someone else. Two users of the same Kiro IDE client cannot be told apart yet, so it cannot be saved as a second account. To refresh {label}, run add without --alias"
+msgstr "este login corresponde a {label}, mas o refresh token é outro e --alias {alias} nomeia outra pessoa. Dois usuários do mesmo cliente do Kiro IDE ainda não se distinguem, então ele não pode ser salvo como segunda conta. Para atualizar {label}, rode add sem --alias"
+
+#: ide.py
+msgid "the login that {label} held (another refresh token) was kept in unclaimed ({id})"
+msgstr "o login que {label} guardava (outro refresh token) foi mantido em unclaimed ({id})"

@@ -241,3 +241,11 @@ def test_purge_removes_the_ide_data_of_kswap_but_not_the_ide_login(capsys, w):
     before = {p.name: p.read_text() for p in w.cache.iterdir()}
     assert run(capsys, "purge", "--yes").code == 0
     assert not w.root.exists() and {p.name: p.read_text() for p in w.cache.iterdir()} == before
+
+
+def test_add_says_where_it_kept_the_login_it_replaced(capsys, w):
+    _live(w, "a")
+    assert run(capsys, "ide", "add", "--alias", "work").code == 0
+    _live(w, "a", refresh="ROTATED")
+    result = run(capsys, "ide", "add")
+    assert result.code == 0 and "kept in unclaimed" in result.err
