@@ -2271,10 +2271,6 @@ msgstr "{flag} só vale para ide {verbs}"
 msgid "cannot find your home folder; set HOME (or KSWAP_HOME and XDG_DATA_HOME)"
 msgstr "não foi possível achar a sua pasta pessoal; defina HOME (ou KSWAP_HOME e XDG_DATA_HOME)"
 
-#: transfer.py
-msgid "field 'email' may only contain letters, digits and '@', '.', '_', '+', '-'"
-msgstr "o campo 'email' só pode ter letras, dígitos e '@', '.', '_', '+', '-'"
-
 #: encryption.py
 msgid "{name} cannot be opened ({reason}); it was moved to {where} and nothing was deleted"
 msgstr "{name} não pôde ser aberto ({reason}); foi movido para {where} e nada foi apagado"
@@ -2318,3 +2314,7 @@ msgstr "Lendo..."
 #: tuiloop.py
 msgid "Refreshing..."
 msgstr "Atualizando..."
+
+#: transfer.py
+msgid "field 'email' must not contain whitespace"
+msgstr "o campo 'email' não pode ter espaços"

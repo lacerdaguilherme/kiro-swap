@@ -31,7 +31,7 @@ from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, Usage, normalize_alias, normalize_priority, normalize_threshold
 from .store import UNCLAIMED_CAP, Roster, Store
-from .textsafe import is_clean, is_safe_word, printable
+from .textsafe import is_clean, printable
 from .usage import UsageCache, parse_timestamp, reading_from_dict
 from .i18n import N_, _
 
@@ -226,10 +226,11 @@ def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
 
 
 def _email(entry: Mapping) -> str:
-    """The e-mail, as a plain word: it ends up in shell completion and in terminal output."""
+    """The e-mail: clean text without whitespace, which is what `add` accepts. The plain-word rule is only for the
+    shell completion, which leaves out any account word it cannot offer safely."""
     value = _text(entry, "email", nullable=False)
-    if not is_safe_word(value):
-        raise ValidationError(_("field 'email' may only contain letters, digits and '@', '.', '_', '+', '-'"))
+    if any(char.isspace() for char in value):
+        raise ValidationError(_("field 'email' must not contain whitespace"))
     return value
 
 

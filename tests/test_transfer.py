@@ -244,9 +244,9 @@ INVALID = {
     "alias invalid": bundle({**entry(1), "alias": "Bad Alias!"}),
     "alias numeric": bundle({**entry(1), "alias": "42"}),
     "alias twice in the file": bundle(entry(1, alias="same"), entry(2, alias="same")),
-    "email with a shell expansion": bundle({**entry(1), "email": "x@y.z$(touch${IFS}/tmp/p)"}),
-    "email with a backtick": bundle({**entry(1), "email": "a`id`@b.c"}),
     "email with a space": bundle({**entry(1), "email": "a b@c.d"}),
+    "email with a no-break space": bundle({**entry(1), "email": "a\u00a0b@c.d"}),
+    "email with a tab": bundle({**entry(1), "email": "a\tb@c.d"}),
     "same fingerprint twice": bundle(entry(1), entry(2, "client-1")),
     "same email and url twice": bundle(entry(1), entry(2, email="user1@example.com")),
     "priority out of range": bundle({**entry(1), "priority": 5000}),
@@ -262,6 +262,19 @@ def test_st_007_ac_2_import_refuses_an_invalid_file_and_writes_nothing(empty, tm
         transfer.import_accounts(empty, path)
     assert not (empty.root / "sequence.json").exists()
     assert _slot_files(empty) == []
+
+
+@pytest.mark.parametrize("email", ["o'brien@example.com", "a&b=c@example.com", "jos\u00e9@example.com", "x@y.z$(touch${IFS}/tmp/p)", "a`id`@b.c"])
+def test_import_accepts_the_e_mails_that_add_accepts_and_an_export_round_trips(empty, tmp_path, email):
+    """The allowlist of plain words is for shell completion only: a file kswap wrote must be one it can read."""
+    path = write_bundle(tmp_path / "in.json", bundle({**entry(1), "email": email}))
+    transfer.import_accounts(empty, path)
+    assert [a.email for a in empty.load().accounts.values()] == [email]
+    out = tmp_path / "out.json"
+    transfer.export_accounts(empty, out)
+    other = Store(tmp_path / "other")
+    transfer.import_accounts(other, out)
+    assert [a.email for a in other.load().accounts.values()] == [email]
 
 
 @pytest.mark.parametrize("text", ["", "{not json", "null"])
