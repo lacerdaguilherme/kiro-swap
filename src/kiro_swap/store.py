@@ -446,14 +446,17 @@ class Store:
         return self.stash_unclaimed_report(rows).id
 
     def _unclaimed_entries(self) -> list[tuple[str, Path, Any]]:
-        """(savedAt, path, parsed) oldest first; an unreadable file counts as oldest."""
+        """(savedAt, path, parsed) oldest first; an unreadable file (damaged, or sealed under another key) counts as oldest."""
         folder = self.root / UNCLAIMED_DIR
         found = []
-        for path in folder.glob("*.json") if folder.is_dir() else []:
+        paths = list(folder.glob("*.json")) if folder.is_dir() else []
+        if paths:
+            self.cipher()  # no passphrase or a wrong one is an error of its own, not a folder of unreadable files
+        for path in paths:
             try:
                 raw = vault.read_json(path, self.root)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
-            except (OSError, ValueError, ValidationError):
+            except (OSError, ValueError, ValidationError, EncryptionError):  # a file the right key does not open is damaged
                 raw, saved = None, ""
             found.append((saved if isinstance(saved, str) else "", path, raw))
         return sorted(found, key=lambda e: (e[0], e[1].name))

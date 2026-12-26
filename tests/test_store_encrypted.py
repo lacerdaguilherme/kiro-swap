@@ -6,7 +6,8 @@ import pytest
 from helpers_data import make_store
 from helpers_foundation import make_rows
 
-from kiro_swap import vault
+from kiro_swap import encryption, vault
+from kiro_swap.store import Store
 from kiro_swap.exceptions import EncryptionKeyMissing, WrongPassphrase
 
 
@@ -78,3 +79,34 @@ def test_the_store_hands_out_its_cipher_only_while_encryption_is_on(crypto, tmp_
     _enable(store, crypto)
     assert store.cipher() is not None
     assert json.loads((tmp_path / "sequence.json").read_text())["accounts"]  # the roster stays readable text
+
+
+def test_a_damaged_sealed_unclaimed_file_is_listed_as_unreadable_and_does_not_stop_a_new_stash(crypto, tmp_path):
+    store = Store(tmp_path)
+    store.stash_unclaimed(make_rows("client-0"))
+    encryption.enable(tmp_path)
+    damaged = tmp_path / "unclaimed" / "deadbeef.json"
+    damaged.write_text('{"kswapEncrypted": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n')
+    assert [e.get("error") for e in store.list_unclaimed() if e["id"] == "deadbeef"] == ["unreadable"]
+    new = store.stash_unclaimed(make_rows("client-1"))  # the write goes on: the file is only the oldest
+    assert (tmp_path / "unclaimed" / f"{new}.json").is_file()
+
+
+def test_a_damaged_unclaimed_file_is_the_first_to_go_when_the_cap_is_reached(crypto, tmp_path):
+    store = Store(tmp_path)
+    encryption.enable(tmp_path)
+    damaged = tmp_path / "unclaimed" / "deadbeef.json"
+    damaged.parent.mkdir(exist_ok=True)
+    damaged.write_text('{"kswapEncrypted": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n')
+    for n in range(6):
+        store.stash_unclaimed(make_rows(f"client-{n}"))
+    assert not damaged.exists() and store.unclaimed_count() == 5
+
+
+def test_a_wrong_passphrase_is_still_an_error_for_the_unclaimed_list_not_a_list_of_unreadable_files(crypto, tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    store.stash_unclaimed(make_rows("client-0"))
+    encryption.enable(tmp_path)
+    monkeypatch.setenv("KSWAP_PASSPHRASE", "another passphrase entirely")
+    with pytest.raises(WrongPassphrase):
+        store.list_unclaimed()
