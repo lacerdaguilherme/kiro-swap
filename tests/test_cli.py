@@ -679,13 +679,13 @@ def test_st_006_ac_1_export_of_the_active_account_carries_the_token_kiro_cli_hol
     assert exported[2] == dict(w.store.read_slot(w.store.load().accounts[2]).auth_kv)
 
 
-def test_st_006_ac_1_help_does_not_promise_stdin_import_or_export_full(tmp_path, monkeypatch, capsys):
+def test_help_documents_stdin_import_and_export_full(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
     text = run(capsys, "help").out
 
-    assert "import reads a file only" in text and "--full" not in text
-    assert run(capsys, "import", "-").code == 1 and run(capsys, "export", "x", "--full").code == 2
+    assert "import '-' reads stdin" in text and "--full" in text
+    assert run(capsys, "export", "x", "--full").code == 0
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):

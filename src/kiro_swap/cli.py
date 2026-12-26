@@ -117,7 +117,9 @@ commands:
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
   export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;
-                             import reads a file only; --force overwrites, keeping a copy in unclaimed)
+                             export --full adds settings, credit readings and the active number;
+                             import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;
+                             --prune-unclaimed lets the oldest copies go when they do not fit)
   unclaimed [--purge ID]     logins no account owned when they were replaced
   purge                      remove everything kswap stores (the kiro-cli login stays)
   upgrade (update)           upgrade kiro-swap with the tool that installed it
@@ -128,7 +130,7 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full",
 )
 _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
            "--interval", "--cooldown", "--threshold")
@@ -164,6 +166,7 @@ _FLAG_HELP = {
     "--yes": "answer yes to the [y/N] question of add, remove and purge",
     "--force-active": "remove: also remove the account kiro-cli is logged in to",
     "--print-secrets": "export: allow writing credentials to stdout",
+    "--full": "export: also the settings, each account's last credit reading and the active number",
     "--prune-unclaimed": "import --force: let the oldest unclaimed logins go when the copies it keeps do not fit",
     "--unset": "alias, priority, threshold: clear the value",
     "--alias": "add, login: alias for the account",
@@ -243,6 +246,7 @@ RULES: tuple[Rule, ...] = (
     Rule("alias", "--alias", "add and login", _only("add", "login")),
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
+    Rule("full", "--full", "'export'", _only("export")),
     Rule("prune_unclaimed", "--prune-unclaimed", "'import'", _only("import")),
     Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
@@ -627,7 +631,7 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
 def _cmd_export(args: argparse.Namespace) -> int:
     summary = transfer.export_accounts(_store(), args.operands[0], print_secrets=args.print_secrets, account=args.account,
-                                       kiro_db=paths.kiro_db())
+                                       kiro_db=paths.kiro_db(), full=args.full, cache=_usage_cache())
     if summary.warning:
         _warn(summary.warning)
     if summary.path is not None:  # on stdout the export itself is the output
@@ -638,12 +642,17 @@ def _cmd_export(args: argparse.Namespace) -> int:
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
         _warn("--force overwrites the slot of an account that already exists")
-    summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force, prune_unclaimed=args.prune_unclaimed)
+    source = args.operands[0]
+    text = transfer.read_stdin(sys.stdin) if source == transfer.STDOUT else None
+    summary = transfer.import_accounts(_store(), None if text is not None else Path(source), force=args.force,
+                                       prune_unclaimed=args.prune_unclaimed, text=text, cache=_usage_cache())
     if summary.kept:
         _warn(f"the login each replaced slot held is kept under `kswap unclaimed` ({', '.join(summary.kept)})")
     for gone in summary.pruned:
         _warn(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}")
     _out(f"Imported: added {list(summary.added)}, updated {list(summary.updated)}, skipped {list(summary.skipped)}")
+    if summary.settings or summary.readings:
+        _out(f"From a full export: settings {list(summary.settings)}, credit readings adopted {summary.readings}")
     return EXIT_OK
 
 

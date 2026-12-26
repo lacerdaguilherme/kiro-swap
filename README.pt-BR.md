@@ -85,7 +85,9 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 
 **Por que `--strategy best` funciona depois que o cache envelhece.** Uma conta inativa nunca é relida, então a leitura dela só fica mais velha. O crédito volta a zero na data `resets_on` da leitura e não antes; por isso `best` e `next-available` mantêm toda leitura que não estava esgotada (com o crédito que ela mostrava), mantêm uma esgotada de fora até `resets_on` passar (uma leitura esgotada sem data `resets_on` só vale enquanto é recente; depois a conta conta como desconhecida), e usam uma conta sem leitura só como último recurso. O `kswap switch` sem conta pula as contas em uso por um `kswap run`.
 
-**Levar contas para outra máquina.** `kswap export arquivo.json` e `kswap import arquivo.json` (credenciais em texto puro, modo 0600; `export -` exige `--print-secrets`).
+**Levar contas para outra máquina.** `kswap export arquivo.json` e `kswap import arquivo.json` (credenciais em texto puro, modo 0600; `export -` exige `--print-secrets`; `import -` lê o arquivo da entrada padrão: `ssh outra kswap export - --print-secrets | kswap import -`). O formato está em [docs/formats.md](docs/formats.md).
+
+`export --full` leva o que o export comum deixa de fora e que ainda faz sentido em outra máquina: as configurações que você definiu (`kswap config`), a última leitura de crédito de cada conta e o número da conta ativa (só informativo). O `import` aceita as configurações que você ainda não definiu aqui (`--force` também sobrescreve as que você definiu) e a leitura de crédito quando é mais nova que a do cache local. Nunca leva, por serem de uma máquina só: logins em `unclaimed`, `maps.json`, perfis do `kswap run`, backups e o cooldown do `auto`.
 
 ### Comandos
 
@@ -179,7 +181,7 @@ Pull requests são bem-vindos. Escreva primeiro um teste que falha, mantenha a s
 - A troca não reinicia um kiro-cli em execução. Se um `kiro-cli acp` aberto relê o token depois da troca não foi medido; o `kswap switch` avisa com os PIDs.
 - Uma queda de energia entre salvar o slot e salvar o `sequence.json`, quando a impressão digital do login muda, deixa os dois em desacordo por um instante: o kswap grava antes uma nota em `pending/` e o próximo comando (qualquer um, menos `help` e `upgrade`) acerta o `sequence.json` e avisa no stderr. Nada se perde.
 - O `auto` lê o crédito da conta ativa e conta o reset no início do dia `resets_on`, em UTC; que o crédito volte mesmo nesse momento é [A MEDIR]. Ele não reinicia um kiro-cli em execução.
-- Ainda não implementados: `tui`, `watch`, `export --full`, `import -`. Kiro IDE e Kiro Crew estão planejados. Lista completa: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+- Ainda não implementados: `tui`, `watch`. Kiro IDE e Kiro Crew estão planejados. Lista completa: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## Licença
 

@@ -99,6 +99,11 @@ def _check(key: str, value: Any) -> Any:
     return value
 
 
+def checked(key: str, value: Any) -> Any:
+    """`value` (already typed, e.g. from a JSON file) when it fits `key`; ConfigError otherwise."""
+    return _check(key, value)
+
+
 def _parse(key: str, raw: str) -> Any:
     """Text from the command line to the key's type, then range-checked."""
     spec = _spec(key)

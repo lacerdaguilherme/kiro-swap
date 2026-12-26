@@ -3,7 +3,12 @@
 An export file is plain JSON holding every login row of the chosen accounts, so it
 is written 0600 and `-` (stdout) needs `print_secrets=True`. Import validates the
 WHOLE file before it writes anything (all or nothing), keeps only allowlisted rows,
-and without `force` skips accounts that already exist.
+and without `force` skips accounts that already exist. The format is in docs/formats.md.
+
+`full=True` adds what a slim export leaves out and still travels well between machines: the settings the
+user has set (`settings`), each account's last credit reading (`usage`) and the active number
+(`activeAccountNumber`, informational). Never exported, because they are about one machine or
+one process: unclaimed logins, `maps.json`, run profiles, backups, the autoswitch cooldown.
 """
 
 from __future__ import annotations
@@ -12,20 +17,20 @@ import json
 import os
 import stat
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, TextIO
 
-from . import paths, runs
+from . import paths, runs, settings
 from .exceptions import ConfigError, DbError, MixedTokenTypes, StoreError, ValidationError
 from .fsutil import atomic_write_text
 from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
-from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
+from .models import TOKEN_KEYS, Account, AccountRows, Usage, normalize_alias, normalize_priority, normalize_threshold
 from .store import UNCLAIMED_CAP, Roster, Store
 from .textsafe import is_clean
-from .usage import parse_timestamp
+from .usage import UsageCache, parse_timestamp, reading_from_dict
 
 FORMAT_VERSION = 1
 STDOUT = "-"
@@ -51,6 +56,8 @@ class ImportSummary:
     skipped: tuple[int, ...]  # numbers of the existing accounts that matched
     kept: tuple[str, ...] = ()  # unclaimed ids of the replaced logins that are still on disk
     pruned: tuple[str, ...] = ()  # unclaimed ids deleted to keep UNCLAIMED_CAP (replaced logins of this import included)
+    settings: tuple[str, ...] = ()  # keys of a full export that were applied here
+    readings: int = 0  # credit readings of a full export that were adopted
 
 
 def _now() -> str:
@@ -104,6 +111,16 @@ def _rows_to_export(store: Store, roster: Roster, acct: Account, kiro_db: Path |
     return _live_if_fresher(slot, acct, kiro_db)
 
 
+def _full_extras(roster: Roster) -> dict[str, Any]:
+    """The top-level fields of a full export; the per-account `usage` goes through `_usage_of`."""
+    return {"full": True, "activeAccountNumber": roster.active, "settings": dict(settings.load().values)}
+
+
+def _usage_of(acct: Account, cache: UsageCache | None) -> dict[str, Any] | None:
+    reading = cache.get(acct.fingerprint) if cache is not None and acct.fingerprint else None
+    return None if reading is None else asdict(reading)
+
+
 def export_accounts(
     store: Store,
     out: Path | str | None,
@@ -112,12 +129,15 @@ def export_accounts(
     account: str | None = None,
     stdout: TextIO | None = None,
     kiro_db: Path | None = None,
+    full: bool = False,
+    cache: UsageCache | None = None,
 ) -> ExportSummary:
     """Write every account (or just `account`) to `out`; `-` or None means stdout.
 
     The slot files are the source, except for the active account: when `kiro_db` holds that
     account's login with a token as new or newer, that one is exported (the file is a login for
-    another machine, so a stale token is what would be carried). The database is only read."""
+    another machine, so a stale token is what would be carried). The database is only read.
+    `full` adds the settings, the last credit readings (from `cache`) and the active number."""
     to_stdout = out is None or str(out) == STDOUT
     if to_stdout and not print_secrets:
         raise ValidationError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
@@ -125,7 +145,12 @@ def export_accounts(
     if not roster.accounts:
         raise ConfigError("no accounts to export: none are managed yet")
     chosen = [store.resolve(roster, account)] if account is not None else [roster.accounts[n] for n in roster.sequence]
-    envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), "accounts": [_entry(a, _rows_to_export(store, roster, a, kiro_db)) for a in chosen]}
+    entries = [_entry(a, _rows_to_export(store, roster, a, kiro_db)) for a in chosen]
+    if full:
+        for acct, item in zip(chosen, entries):
+            if (reading := _usage_of(acct, cache)) is not None:
+                item["usage"] = reading
+    envelope = {"schemaVersion": FORMAT_VERSION, "exportedAt": _now(), **(_full_extras(roster) if full else {}), "accounts": entries}
     text = json.dumps(envelope, indent=2, ensure_ascii=False) + "\n"
     if to_stdout:
         (stdout or sys.stdout).write(text)
@@ -154,6 +179,7 @@ class _Incoming:
     disabled: bool
     priority: int
     threshold: float | None
+    usage: Usage | None
     rows: AccountRows = field(repr=False)  # tokens and client secrets: never in a repr
 
 
@@ -194,6 +220,7 @@ def _incoming(entry: Any) -> _Incoming:
     if not isinstance(disabled, bool):
         raise ValidationError("field 'disabled' must be true or false")
     alias, threshold = entry.get("alias"), entry.get("threshold")
+    usage = None if entry.get("usage") is None else _reading(entry["usage"])
     return _Incoming(
         email=_text(entry, "email", nullable=False),
         start_url=_text(entry, "startUrl", nullable=True),
@@ -207,8 +234,28 @@ def _incoming(entry: Any) -> _Incoming:
         disabled=disabled,
         priority=normalize_priority(entry.get("priority", 0)),
         threshold=None if threshold is None else normalize_threshold(threshold),
+        usage=usage,
         rows=rows,
     )
+
+
+def _reading(raw: Any) -> Usage:
+    usage = reading_from_dict(raw)
+    if usage is None:
+        raise ValidationError("field 'usage' is not a credit reading")
+    return usage
+
+
+def _settings_of(raw: Any) -> dict[str, Any]:
+    """The `settings` of a full export: only keys this kswap knows (a newer one may have more), each value checked."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValidationError("'settings' must be an object")
+    try:
+        return {key: settings.checked(key, value) for key, value in raw.items() if key in settings.KEYS}
+    except ConfigError as exc:
+        raise ValidationError(f"settings: {exc}") from exc
 
 
 def _check_unique(items: list[_Incoming]) -> None:
@@ -233,7 +280,28 @@ def _read_text(src: Path) -> str:
     return data.decode("utf-8")
 
 
-def _read_file(src: Path) -> list[_Incoming]:
+@dataclass(frozen=True)
+class _Bundle:
+    """A validated export: its accounts and, from a full export, the settings to apply."""
+
+    items: list[_Incoming]
+    settings: dict[str, Any] = field(default_factory=dict)
+
+
+def read_stdin(stream: TextIO) -> str:
+    """The export text for `import -`: refuses a terminal (it would wait for typing) and input over MAX_IMPORT_BYTES."""
+    if stream.isatty():
+        raise ValidationError("`import -` reads an export from standard input; pipe the file into it (kswap import - < file.json)")
+    try:
+        text = stream.read(MAX_IMPORT_BYTES + 1)
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValidationError(f"cannot read standard input: {getattr(exc, 'strerror', None) or 'not UTF-8 text'}") from exc
+    if len(text) > MAX_IMPORT_BYTES:
+        raise ValidationError(f"standard input is larger than {MAX_IMPORT_BYTES // 2**20} MiB: not an export file")
+    return text
+
+
+def _read_file(src: Path) -> _Bundle:
     try:
         text = _read_text(src)
     except (OSError, UnicodeDecodeError) as exc:
@@ -241,7 +309,7 @@ def _read_file(src: Path) -> list[_Incoming]:
     return _parse(text, str(src))
 
 
-def _parse(text: str, label: str) -> list[_Incoming]:
+def _parse(text: str, label: str) -> _Bundle:
     """The accounts of an export's text, all validated; `label` names the source in messages."""
     try:
         raw = json.loads(text)
@@ -262,7 +330,7 @@ def _parse(text: str, label: str) -> list[_Incoming]:
         except (ValidationError, MixedTokenTypes) as exc:
             raise ValidationError(f"account #{index}: {exc}") from exc
     _check_unique(items)
-    return items
+    return _Bundle(items, _settings_of(raw.get("settings")))
 
 
 # --- import: plan against the roster, then write -----------------------------------------
@@ -316,7 +384,7 @@ def _apply(store: Store, roster: Roster, items: list[_Incoming], force: bool) ->
 
 
 def import_accounts(store: Store, src: Path | None, *, force: bool = False, prune_unclaimed: bool = False,
-                    text: str | None = None) -> ImportSummary:
+                    text: str | None = None, cache: UsageCache | None = None) -> ImportSummary:
     """Add the accounts of an export file (`text` is the file's text when it was read already, as `import -` does).
     The file is validated completely first; any problem raises ValidationError and nothing is written.
 
@@ -327,7 +395,8 @@ def import_accounts(store: Store, src: Path | None, *, force: bool = False, prun
     (`Store.repair_pending`). Nothing is lost: the replaced login is in unclaimed/. Only UNCLAIMED_CAP are
     kept, so a `force` that would have to delete older ones is refused (ValidationError, nothing written)
     unless `prune_unclaimed`: the ids of the dropped ones then come back in `pruned`, those still on disk in `kept`."""
-    items = _parse(text, "the input") if text is not None else _read_file(Path(src))
+    bundle = _parse(text, "the input") if text is not None else _read_file(Path(src))
+    items = bundle.items
     with FileLock(paths.lock_file()):
         before = store.load()
         roster, slots, summary = _apply(store, before, items, force)
@@ -343,9 +412,34 @@ def import_accounts(store: Store, src: Path | None, *, force: bool = False, prun
             store.save(roster)
         for slot_id in ahead:
             store.clear_pending(slot_id)
+        applied = _apply_settings(bundle.settings, force)
+    readings = _adopt_readings(items, cache)
     pruned = tuple(gone for stash in stashes for gone in stash.pruned)
     kept = tuple(stash.id for stash in stashes if stash.id not in pruned)
-    return replace(summary, kept=kept, pruned=pruned)
+    return replace(summary, kept=kept, pruned=pruned, settings=applied, readings=readings)
+
+
+def _apply_settings(incoming: dict[str, Any], force: bool) -> tuple[str, ...]:
+    """Settings of a full export: a key the user has not set here is taken; one that is set is kept unless `force`."""
+    current = settings.load()
+    taken = [key for key in incoming if force or not current.is_set(key)]
+    for key in taken:
+        settings.set_value(None, key, str(incoming[key]))
+    return tuple(taken)
+
+
+def _adopt_readings(items: list[_Incoming], cache: UsageCache | None) -> int:
+    """Credit readings of a full export go to the cache when this machine has none for the account or an older one."""
+    adopted = 0
+    for item in items:
+        if cache is None or item.usage is None or item.fingerprint is None:
+            continue
+        local = cache.get(item.fingerprint)
+        incoming, have = parse_timestamp(item.usage.fetched_at), None if local is None else parse_timestamp(local.fetched_at)
+        if local is None or (incoming is not None and (have is None or incoming > have)):
+            cache.put(item.fingerprint, item.usage)
+            adopted += 1
+    return adopted
 
 
 def _refuse_silent_pruning(store: Store, new_copies: int, allowed: bool) -> None:

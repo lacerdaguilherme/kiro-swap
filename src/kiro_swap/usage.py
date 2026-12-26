@@ -136,7 +136,7 @@ def with_freshness(usage: Usage, ttl_seconds: float, now: datetime) -> Usage:
     return usage if is_fresh(usage, ttl_seconds, now) else replace(usage, status=USAGE_STALE)
 
 
-def _from_dict(raw: Any) -> Usage | None:
+def reading_from_dict(raw: Any) -> Usage | None:
     """A cache entry as Usage, or None when any field has the wrong type (the cache is disposable)."""
     if not isinstance(raw, dict):
         return None
@@ -173,7 +173,7 @@ class UsageCache:
         return data if isinstance(data, dict) else {}
 
     def get(self, fingerprint: str) -> Usage | None:
-        return _from_dict(self._load().get(fingerprint))
+        return reading_from_dict(self._load().get(fingerprint))
 
     def put(self, fingerprint: str, usage: Usage) -> None:
         try:
@@ -184,7 +184,7 @@ class UsageCache:
 
     def _put(self, fingerprint: str, usage: Usage) -> None:
         data = self._load()
-        previous = _from_dict(data.get(fingerprint))
+        previous = reading_from_dict(data.get(fingerprint))
         if previous is not None and _keeps_previous(previous, usage):
             return
         data[fingerprint] = asdict(usage)
