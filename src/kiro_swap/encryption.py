@@ -19,13 +19,14 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 from . import crypt, keysource, vault
+from .kirodb import BACKUP_SEALED_SUFFIX, BACKUP_RE
 from .exceptions import EncryptionError, EncryptionKeyMissing, KswapError
 from .fsutil import atomic_write_bytes, ensure_dir
 from .locking import FileLock
 from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR
 
-GROUP_CREDENTIALS, GROUP_UNCLAIMED = "credentials", "unclaimed"
-JSON_GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED)
+GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS = "credentials", "unclaimed", "backups"
+GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS)
 
 
 @dataclass(frozen=True)
@@ -75,11 +76,26 @@ def _json_files(root: Path) -> Iterator[tuple[str, Path]]:
             yield group, path
 
 
+def _backup_files(root: Path) -> Iterator[tuple[str, Path]]:
+    folder = root / GROUP_BACKUPS
+    if folder.is_dir() and not folder.is_symlink():
+        for path in sorted(folder.iterdir()):
+            if BACKUP_RE.fullmatch(path.name) and path.is_file() and not path.is_symlink():
+                yield GROUP_BACKUPS, path
+
+
 def _targets(root: Path) -> list[tuple[str, Path]]:
-    return list(_json_files(root))
+    return [*_json_files(root), *_backup_files(root)]
+
+
+def _is_backup(path: Path) -> bool:
+    return BACKUP_RE.fullmatch(path.name) is not None
 
 
 def _is_sealed(path: Path) -> bool:
+    """A backup is sealed when its name says so (a plain one is a SQLite file, never read as text); any other file by its content."""
+    if _is_backup(path):
+        return path.name.endswith(BACKUP_SEALED_SUFFIX)
     try:
         return crypt.is_sealed(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -87,11 +103,11 @@ def _is_sealed(path: Path) -> bool:
 
 
 def _counts(root: Path) -> dict[str, Counts]:
-    sealed: dict[str, int] = {group: 0 for group in JSON_GROUPS}
-    plain: dict[str, int] = {group: 0 for group in JSON_GROUPS}
+    sealed: dict[str, int] = {group: 0 for group in GROUPS}
+    plain: dict[str, int] = {group: 0 for group in GROUPS}
     for group, path in _targets(root):
         (sealed if _is_sealed(path) else plain)[group] += 1
-    return {group: Counts(sealed[group], plain[group]) for group in JSON_GROUPS}
+    return {group: Counts(sealed[group], plain[group]) for group in GROUPS}
 
 
 # --- status -------------------------------------------------------------------------------------
@@ -136,21 +152,27 @@ def _replace_checked(path: Path, produced: bytes, verify: Callable[[bytes], bool
 
 
 def _seal(path: Path, cipher: crypt.Cipher) -> bool:
-    """Seal one plain file in place; False when it already was sealed."""
+    """Seal one plain file (in place; a backup becomes `<name>.enc`); False when it already was sealed."""
     if _is_sealed(path):
         return False
     data = path.read_bytes()
     sealed = cipher.seal(data).encode("ascii")
-    _replace_checked(path, sealed, lambda back: cipher.open(back.decode("ascii")) == data)
+    target = path.with_name(path.name + BACKUP_SEALED_SUFFIX) if _is_backup(path) else path
+    _replace_checked(target, sealed, lambda back: cipher.open(back.decode("ascii")) == data)
+    if target != path:
+        path.unlink()
     return True
 
 
 def _open(path: Path, cipher: crypt.Cipher) -> bool:
-    """Open one sealed file in place; False when it already was plain."""
+    """Open one sealed file (in place; `<name>.enc` of a backup becomes `<name>`); False when it already was plain."""
     if not _is_sealed(path):
         return False
     data = cipher.open(path.read_text(encoding="ascii"))
-    _replace_checked(path, data, lambda back: back == data)
+    target = path.with_name(path.name.removesuffix(BACKUP_SEALED_SUFFIX)) if _is_backup(path) else path
+    _replace_checked(target, data, lambda back: back == data)
+    if target != path:
+        path.unlink()
     return True
 
 

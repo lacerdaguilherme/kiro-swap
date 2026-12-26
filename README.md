@@ -137,7 +137,7 @@ kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`)
 
 ## Optional: encryption at rest
 
-Off by default. It protects the logins kswap keeps (`credentials/`, `unclaimed/`) against someone who reads your disk or your backups, not against a process running as you that also knows the passphrase.
+Off by default. It protects the logins kswap keeps (`credentials/`, `unclaimed/`) and the backups kswap makes (`backups/`) against someone who reads your disk or your backups, not against a process running as you that also knows the passphrase.
 
 ```bash
 uv tool install 'kiro-swap[encryption]'     # or: pipx install 'kiro-swap[encryption]'
@@ -151,6 +151,7 @@ kswap encryption disable    # opens every file again
 - **The passphrase never goes on a command line.** kswap reads `KSWAP_PASSPHRASE`, or else the desktop keyring through `secret-tool` (libsecret) when that tool exists. If there is neither when you run `enable` but a keyring is available, kswap makes a random passphrase and keeps it in the keyring (service `kiro-swap`; `secret-tool lookup service kiro-swap account default` shows it). Lose the passphrase and the sealed logins are gone; you can log in again with kiro-cli.
 - **Migration is safe and reversible.** `enable` and `disable` convert one file at a time: the new form is written next to the old one, read back and compared, and only then replaces it. `encryption.json` is written before the first file is sealed and removed after the last one is opened, so a failure in the middle leaves a mix that every command still reads; run the command again to finish, or the opposite one to go back.
 - **Without the passphrase** the commands that need a login stop with exit code 1 and a message that names `KSWAP_PASSPHRASE`; `kswap auto` reports it as an error tick (exit 1) and keeps looping. `kswap encryption status` exits 1 while encryption is on and the data cannot be opened. Without the extra installed, `enable` stops with the install command.
+- **Backups.** While encryption is on, each backup is built in memory and written as `backups/data-<stamp>.sqlite3.enc`: no plain copy of the database touches the disk (the whole image is held in memory for a moment; with a very large database prefer `backups.mode accounts`). `enable` seals the backups that already exist and `disable` opens them again; pruning (`backups.keep`, `backups.maxAgeDays`) counts both kinds.
 - **Not encrypted, on purpose:** kiro-cli's own database (`data.sqlite3`) stays plain text, because kiro-cli opens it as plain SQLite, and so does `sequence.json` (e-mails and start URLs, no tokens). The live login in kiro-cli's database is therefore exactly as exposed as before.
 
 ## Experimental: `run`, `map` and `unmap`

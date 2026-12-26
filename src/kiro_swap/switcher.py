@@ -321,7 +321,7 @@ def _perform(
         roster = store.load()
         target = _same_account(roster, picked)
         decision = _Decision(store, roster, target, who, seen, force)
-        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir(), **backups)
+        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir(), backups_cipher=store.cipher(), **backups)
         reason = _final_reason(decision.reason, swap)
         roster = decision.roster
         if reason != REASON_UNMANAGED and roster.active != target.number:

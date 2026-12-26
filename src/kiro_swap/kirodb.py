@@ -21,8 +21,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+from .crypt import Cipher
 from .exceptions import DbError, SwitchVerifyError, SymlinkedDatabase, UnknownAuthKey, ValidationError
-from .fsutil import ensure_dir
+from .fsutil import atomic_write_text, ensure_dir
 from .models import (
     AUTH_KV_ACCOUNT_KEYS,
     AUTH_KV_MACHINE_KEYS,
@@ -35,7 +36,8 @@ _REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 _START_URL_KEY = "auth.idc.start-url"
 _REGION_KEY = "auth.idc.region"
 _PROFILE_KEY = "api.codewhisperer.profile"
-_BACKUP_RE = re.compile(r"data-(\d{8}-\d{6})(?:-(\d+))?\.sqlite3")
+BACKUP_SEALED_SUFFIX = ".enc"  # a backup sealed by the optional encryption at rest: data-<stamp>.sqlite3.enc
+BACKUP_RE = re.compile(r"data-(\d{8}-\d{6})(?:-(\d+))?\.sqlite3(?:\.enc)?")
 
 BUSY_TIMEOUT_S = 10.0  # how long BEGIN IMMEDIATE waits for another writer (kiro-cli, another kswap)
 BACKUP_FLOOR = 5  # backups are never pruned below this many (by count; `backups_max_age_days` is a separate rule)
@@ -214,6 +216,7 @@ def _swap(
     backups_keep: int,
     backups_mode: str,
     backups_max_age_days: int,
+    backups_cipher: Cipher | None = None,
 ) -> SwapResult:
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -223,7 +226,7 @@ def _swap(
             _commit(conn, db, opened)
             return SwapResult(False, before, before, None)
         validate_rows(new)
-        backup = _backup(db, backup_dir, backups_keep, backups_mode, before, backups_max_age_days) if backup_dir is not None else None
+        backup = _backup(db, backup_dir, backups_keep, backups_mode, before, backups_max_age_days, backups_cipher) if backup_dir is not None else None
         _replace_rows(conn, new)
         after = _read_rows(conn)
         if after != new:
@@ -245,8 +248,12 @@ def swap_account_rows(
     backups_keep: int = 5,
     backups_mode: str = "full",
     backups_max_age_days: int = 0,
+    backups_cipher: Cipher | None = None,
 ) -> SwapResult:
     """Replace the account rows in one BEGIN IMMEDIATE transaction.
+
+    With `backups_cipher` the backup is sealed (built in memory, written as `data-<stamp>.sqlite3.enc`): no plain
+    copy of the database ever reaches the disk.
 
     The backup (when `backup_dir` is given) is the whole database (`backups_mode` "full") or only the account
     rows as they were (`"accounts"`); the oldest are pruned beyond `backups_keep` (at least BACKUP_FLOOR stay)
@@ -265,7 +272,7 @@ def swap_account_rows(
     except sqlite3.Error as exc:
         raise DbError(f"cannot open the kiro-cli database {db} for writing: {exc}") from exc
     try:
-        return _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days)
+        return _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days, backups_cipher)
     except sqlite3.Error as exc:
         raise DbError(f"kiro-cli database {db}: {exc}") from exc
     finally:
@@ -283,11 +290,11 @@ def _timestamp() -> str:
     return _now().strftime("%Y%m%d-%H%M%S")
 
 
-def _create_private_file(backup_dir: Path) -> Path:
-    """Create data-<stamp>[-N].sqlite3 with mode 0600 and never over an existing file."""
+def _create_private_file(backup_dir: Path, suffix: str = "") -> Path:
+    """Create data-<stamp>[-N].sqlite3[suffix] with mode 0600 and never over an existing file."""
     stamp = _timestamp()
     for n in itertools.count():
-        path = backup_dir / (f"data-{stamp}.sqlite3" if n == 0 else f"data-{stamp}-{n}.sqlite3")
+        path = backup_dir / (f"data-{stamp}.sqlite3{suffix}" if n == 0 else f"data-{stamp}-{n}.sqlite3{suffix}")
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
@@ -298,7 +305,7 @@ def _create_private_file(backup_dir: Path) -> Path:
 
 
 def _backup_key(path: Path) -> tuple[str, int]:
-    match = _BACKUP_RE.fullmatch(path.name)
+    match = BACKUP_RE.fullmatch(path.name)
     assert match is not None
     return match.group(1), int(match.group(2) or 0)
 
@@ -306,7 +313,7 @@ def _backup_key(path: Path) -> tuple[str, int]:
 def _prune(backup_dir: Path, keep: int, protected: Path, max_age_days: int = 0) -> None:
     """Delete the oldest backups beyond max(keep, BACKUP_FLOOR), then any older than `max_age_days` (0: none);
     the file just made is never deleted. Only regular files named like a backup are considered."""
-    found = [p for p in backup_dir.iterdir() if _BACKUP_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
+    found = [p for p in backup_dir.iterdir() if BACKUP_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
     found.sort(key=_backup_key, reverse=True)
     for path in found[max(keep, BACKUP_FLOOR) :]:
         if path != protected:
@@ -322,35 +329,52 @@ def _backup_time(path: Path) -> datetime:
     return datetime.strptime(_backup_key(path)[0], "%Y%m%d-%H%M%S")
 
 
-def _copy_database(db: Path, path: Path) -> None:
+def _copy_database(db: Path, target: sqlite3.Connection) -> None:
     source = sqlite3.connect(_ro_uri(db), uri=True)
-    target = sqlite3.connect(path)
     try:
         source.backup(target)
     finally:
-        target.close()
         source.close()
 
 
-def _copy_account_rows(db: Path, path: Path, rows: AccountRows) -> None:
+def _copy_account_rows(db: Path, target: sqlite3.Connection, rows: AccountRows) -> None:
     """A database with only the `auth_kv` and `state` tables (their own definitions) holding `rows`."""
     source = sqlite3.connect(_ro_uri(db), uri=True)
     try:
         ddl = [sql for (sql,) in source.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name IN ('auth_kv', 'state')")]
     finally:
         source.close()
+    for statement in ddl:
+        target.execute(statement)
+    target.executemany("INSERT INTO auth_kv (key, value) VALUES (?, ?)", list(rows.auth_kv.items()))
+    target.executemany("INSERT INTO state (key, value) VALUES (?, ?)", list(rows.state.items()))
+    target.commit()
+
+
+def _build_backup(db: Path, target: sqlite3.Connection, mode: str, rows: AccountRows) -> None:
+    _copy_account_rows(db, target, rows) if mode == "accounts" else _copy_database(db, target)
+
+
+def _write_plain_backup(db: Path, path: Path, mode: str, rows: AccountRows) -> None:
     target = sqlite3.connect(path)
     try:
-        for statement in ddl:
-            target.execute(statement)
-        target.executemany("INSERT INTO auth_kv (key, value) VALUES (?, ?)", list(rows.auth_kv.items()))
-        target.executemany("INSERT INTO state (key, value) VALUES (?, ?)", list(rows.state.items()))
-        target.commit()
+        _build_backup(db, target, mode, rows)
     finally:
         target.close()
 
 
-def _backup(db: Path, backup_dir: Path, keep: int, mode: str, rows: AccountRows, max_age_days: int) -> Path:
+def _write_sealed_backup(db: Path, path: Path, mode: str, rows: AccountRows, cipher: Cipher) -> None:
+    """The backup built in memory, sealed, and written over the placeholder `path` (atomic)."""
+    target = sqlite3.connect(":memory:")
+    try:
+        _build_backup(db, target, mode, rows)
+        image = target.serialize()
+    finally:
+        target.close()
+    atomic_write_text(path, cipher.seal(image))
+
+
+def _backup(db: Path, backup_dir: Path, keep: int, mode: str, rows: AccountRows, max_age_days: int, cipher: Cipher | None = None) -> Path:
     """The backup, into a 0600 file in a 0700 directory: the whole database through SQLite's backup API
     (`mode` "full") or only the account rows `rows` as they are before the write ("accounts").
 
@@ -360,11 +384,11 @@ def _backup(db: Path, backup_dir: Path, keep: int, mode: str, rows: AccountRows,
     """
     try:
         ensure_dir(backup_dir)  # 0700, parents included; an existing loose directory is tightened
-        path = _create_private_file(backup_dir)
+        path = _create_private_file(backup_dir, BACKUP_SEALED_SUFFIX if cipher is not None else "")
     except (OSError, ValidationError) as exc:
         raise DbError(f"cannot create the backup in {backup_dir}: {exc}") from exc
     try:
-        _copy_account_rows(db, path, rows) if mode == "accounts" else _copy_database(db, path)
+        _write_plain_backup(db, path, mode, rows) if cipher is None else _write_sealed_backup(db, path, mode, rows, cipher)
     except BaseException:
         path.unlink(missing_ok=True)
         raise

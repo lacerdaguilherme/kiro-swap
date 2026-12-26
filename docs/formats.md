@@ -192,7 +192,7 @@ A sealed file is one line of JSON, an envelope: `{"kswapEncrypted": 1, "nonce": 
 
 ```json
 {"schemaVersion": 1, "enabled": true, "backendInstalled": true, "keySource": "env", "keyOk": true,
- "files": {"credentials": {"sealed": 2, "plain": 0}, "unclaimed": {"sealed": 1, "plain": 0}}}
+ "files": {"credentials": {"sealed": 2, "plain": 0}, "unclaimed": {"sealed": 1, "plain": 0}, "backups": {"sealed": 1, "plain": 0}}}
 ```
 
 `keySource` is `env`, `keyring` or `null` (no passphrase found); `keyOk` is whether it opens the data key (`null` while encryption is off or there is no passphrase). The exit code is `1` when encryption is on and the data cannot be opened.
@@ -209,7 +209,7 @@ Under `~/.local/share/kiro-swap/` (or `KSWAP_HOME`), all mode `0600` in `0700` d
 | `pending/<id>.json` | A note that a slot got a new registration before `sequence.json` knew; the next command settles it. |
 | `encryption.json` | The encryption state (see above); present only while encryption is on. |
 | `settings.json` | `{"schemaVersion": 1, "settings": {...}}`, only the keys you set. |
-| `backups/data-YYYYMMDD-HHMMSS.sqlite3` | A copy of kiro-cli's database (or, with `backups.mode accounts`, of its login rows) from before each switch. |
+| `backups/data-YYYYMMDD-HHMMSS.sqlite3` | A copy of kiro-cli's database (or, with `backups.mode accounts`, of its login rows) from before each switch. With encryption on: `data-YYYYMMDD-HHMMSS.sqlite3.enc`, the same SQLite image inside an envelope. |
 | `cache/` | Credit readings and the `auto` cooldown. Disposable. |
 | `profiles/`, `maps.json` | `kswap run` profiles and directory mappings. |
 | `ide/` | The Kiro IDE accounts (experimental): its own `sequence.json` (numbers, aliases, owner proof), `credentials/<id>.json` (`schemaVersion`, `savedAt`, `files`: the IDE's login files by name), `unclaimed/` and `backups/<stamp>-<id>/` (copies of the IDE files from before each switch). The IDE's own files in `~/.aws/sso/cache` are not kswap's data. |

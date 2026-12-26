@@ -224,7 +224,7 @@ def test_the_status_json_names_every_field(crypto, tmp_path):
     _world(tmp_path)
     assert encryption.status_to_json(encryption.status(tmp_path)) == {
         "schemaVersion": 1, "enabled": False, "backendInstalled": True, "keySource": "env", "keyOk": None,
-        "files": {"credentials": {"sealed": 0, "plain": 2}, "unclaimed": {"sealed": 0, "plain": 1}},
+        "files": {"credentials": {"sealed": 0, "plain": 2}, "unclaimed": {"sealed": 0, "plain": 1}, "backups": {"sealed": 0, "plain": 0}},
     }
 
 

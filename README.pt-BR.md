@@ -137,7 +137,7 @@ O kswap guarda seus dados em `~/.local/share/kiro-swap/` (mude com `KSWAP_HOME`)
 
 ## Opcional: criptografia em repouso
 
-Desligada por padrão. Protege os logins que o kswap guarda (`credentials/`, `unclaimed/`) de quem lê o seu disco ou os seus backups, não de um processo rodando como você que também saiba a senha.
+Desligada por padrão. Protege os logins que o kswap guarda (`credentials/`, `unclaimed/`) e os backups que o kswap faz (`backups/`) de quem lê o seu disco ou os seus backups, não de um processo rodando como você que também saiba a senha.
 
 ```bash
 uv tool install 'kiro-swap[encryption]'     # ou: pipx install 'kiro-swap[encryption]'
@@ -151,6 +151,7 @@ kswap encryption disable    # abre todos os arquivos de novo
 - **A senha nunca vai na linha de comando.** O kswap lê `KSWAP_PASSPHRASE` ou, se não houver, o chaveiro do desktop pelo `secret-tool` (libsecret), quando essa ferramenta existe. Se não houver nenhuma das duas ao rodar `enable`, mas houver um chaveiro, o kswap gera uma senha aleatória e a guarda no chaveiro (serviço `kiro-swap`; `secret-tool lookup service kiro-swap account default` mostra). Perdeu a senha, perdeu os logins cifrados; dá para logar de novo pelo kiro-cli.
 - **A migração é segura e reversível.** `enable` e `disable` convertem um arquivo por vez: a forma nova é escrita ao lado da antiga, relida e comparada, e só então a substitui. O `encryption.json` é escrito antes de cifrar o primeiro arquivo e removido depois de abrir o último, então uma falha no meio deixa uma mistura que todo comando ainda lê; rode o comando de novo para terminar, ou o oposto para voltar.
 - **Sem a senha** os comandos que precisam de um login param com código 1 e uma mensagem que cita `KSWAP_PASSPHRASE`; o `kswap auto` registra um tick de erro (código 1) e continua no laço. O `kswap encryption status` sai com 1 enquanto a criptografia está ligada e os dados não abrem. Sem o extra instalado, o `enable` para com o comando de instalação.
+- **Backups.** Com a criptografia ligada, cada backup é montado na memória e gravado como `backups/data-<stamp>.sqlite3.enc`: nenhuma cópia em claro do banco chega ao disco (a imagem inteira fica na memória por um instante; com um banco muito grande prefira `backups.mode accounts`). O `enable` cifra os backups que já existem e o `disable` abre de volta; a poda (`backups.keep`, `backups.maxAgeDays`) conta os dois tipos.
 - **Não é cifrado, de propósito:** o banco do próprio kiro-cli (`data.sqlite3`) continua em texto puro, porque o kiro-cli o abre como SQLite comum, e o `sequence.json` também (e-mails e URLs de início, sem tokens). O login vivo no banco do kiro-cli fica exatamente tão exposto quanto antes.
 
 ## Experimental: `run`, `map` e `unmap`
