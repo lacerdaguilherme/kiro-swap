@@ -21,8 +21,10 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .exceptions import LockTimeout
 from .fsutil import atomic_write_json, ensure_dir
 from .kirocli import strip_ansi
+from .locking import FileLock
 from .models import (
     SEMANTICS_UNKNOWN,
     SEMANTICS_USED,
@@ -38,6 +40,8 @@ _PLAN_RE = re.compile(r"\|\s*(KIRO[ \w+]*?)\s*$")
 _CREDITS_RE = re.compile(rf"Credits\s*\(\s*{_NUM}\s+of\s+{_NUM}\s+covered in plan\s*\)\s*,\s*{_NUM}\s*%")
 _OVERAGES_RE = re.compile(r"Overages:\s*(\w+)")
 _HEADER_RE = re.compile(r"^\s*Estimated Usage\b.*$", re.MULTILINE)
+
+LOCK_TIMEOUT_SECONDS = 5.0  # a writer waits this long for another one; the cache is disposable, so it then gives up
 
 _FIELD_NAMES = {f.name for f in fields(Usage)}
 _NUMBER_FIELDS = ("used", "limit", "percent")
@@ -153,8 +157,9 @@ def _from_dict(raw: Any) -> Usage | None:
 class UsageCache:
     """Readings by account fingerprint (never by slot number) in one 0600 JSON file.
 
-    The cache is disposable: an unreadable file reads as empty and is replaced on the next put.
-    ponytail: last writer wins, no lock; add one if two kswap processes refresh at once.
+    The cache is disposable: an unreadable file reads as empty and is replaced on the next put. A put is a
+    read-modify-write, so it runs under its own lock file (`usage.json.lock`, not kswap's main lock: a
+    switch holds that one while it reads credits); a writer that cannot get it in time gives up quietly.
     """
 
     def __init__(self, path: Path) -> None:
@@ -171,6 +176,13 @@ class UsageCache:
         return _from_dict(self._load().get(fingerprint))
 
     def put(self, fingerprint: str, usage: Usage) -> None:
+        try:
+            with FileLock(self.path.with_name(self.path.name + ".lock"), timeout=LOCK_TIMEOUT_SECONDS):
+                self._put(fingerprint, usage)
+        except LockTimeout:
+            pass
+
+    def _put(self, fingerprint: str, usage: Usage) -> None:
         data = self._load()
         previous = _from_dict(data.get(fingerprint))
         if previous is not None and _keeps_previous(previous, usage):
