@@ -186,7 +186,7 @@ One object per line (`kswap auto --json` prints a stream; `--once` prints one):
 
 Off until `kswap encryption enable`. Nothing below holds a passphrase or a plain token.
 
-`encryption.json` (in the kswap data root) is the state: `{"schemaVersion": 1, "created": "...", "kdf": {"name": "scrypt", "n": 131072, "r": 8, "p": 1, "salt": "<base64>"}, "wrapped": <envelope>}`. `wrapped` is the random 32-byte data key, sealed under the key derived from the passphrase. New seals use `n` 131072 (2**17); states and exports made earlier have 32768 and still open. A reader refuses `n` above 1048576 (2**20), `r` above 8 and `p` above 4.
+`encryption.json` (in the kswap data root) is the state: `{"schemaVersion": 1, "created": "...", "kdf": {"name": "scrypt", "n": 131072, "r": 8, "p": 1, "salt": "<base64>"}, "wrapped": <envelope>}`. `wrapped` is the random 32-byte data key, sealed under the key derived from the passphrase. New seals use `n` 131072 (2**17); states and exports made earlier have 32768 and still open. A reader refuses `n` above 262144 (2**18), `r` above 8 and `p` above 4.
 
 A sealed file is one line of JSON, an envelope: `{"kswapEncrypted": 1, "nonce": "<base64, 12 bytes>", "data": "<base64: AES-256-GCM ciphertext followed by the 16-byte tag>"}`. The associated data is the text `kiro-swap file v1` for files, `kiro-swap data key v1` for the wrapped key and `kiro-swap export v1` for an export. A sealed export also carries the `kdf` object (same shape as above) so that it opens anywhere with the passphrase.
 
