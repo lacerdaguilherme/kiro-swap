@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import os
 import signal
 import sys
@@ -106,7 +107,7 @@ def test_without_a_tty_it_says_so_and_points_to_list(monkeypatch, stdin, stdout)
 
 @pytest.mark.parametrize("env, word", [({"TERM": "dumb"}, "dumb"), ({}, "(unset)"), ({"TERM": ""}, "(unset)")])
 def test_a_term_that_cannot_move_the_cursor_is_refused(monkeypatch, env, word):
-    with pytest.raises(TerminalUnavailable, match=rf"TERM={word.replace('(', r'\(').replace(')', r'\)')}"):
+    with pytest.raises(TerminalUnavailable, match="TERM=" + re.escape(word)):
         check(env, monkeypatch=monkeypatch)
 
 

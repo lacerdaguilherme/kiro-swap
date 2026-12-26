@@ -1,7 +1,10 @@
 """The sdist ships only the source, tests, the docs, READMEs (English and Portuguese), CHANGELOG, CONTRIBUTING, LICENSE and pyproject: no .context/, CLAUDE.md or AGENT(S).md."""
 
-import tomllib
 from pathlib import Path
+
+import pytest
+
+tomllib = pytest.importorskip("tomllib", reason="Python 3.10 has no tomllib")
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
