@@ -24,6 +24,9 @@ All notable changes to kiro-swap. The format follows [Keep a Changelog](https://
 - The command line grammar moved to its own module (`cliparse`); behavior is the same.
 
 ### Fixed
+- A file system that refuses `fsync` on a directory (some FUSE, 9p and network file systems) no longer makes every write fail; a user with no home folder (no `HOME` and no passwd entry, as under `docker run --user 1234`) gets one clear line instead of `unexpected error (RuntimeError)`.
+- A message that starts with an account (`auto`) no longer lowercases its e-mail.
+- The terminal dashboard tests skip on a system with no terminfo.
 - Removing an account and reading a credit cache no longer fail on Python 3.10 and 3.11 (`shutil.rmtree(onexc=)` and a `Z` or nanoseconds in a timestamp need 3.12).
 - The help stays plain text on Python 3.14, which colors argparse output on a terminal.
 - A kiro-cli that times out is killed with its whole process group, not only the direct child (the v3 runtime may be a grandchild).
