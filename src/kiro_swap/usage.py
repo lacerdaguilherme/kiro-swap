@@ -78,13 +78,23 @@ def parse_usage_text(text: str, now: str | None = None) -> Usage:
     )
 
 
+def _portable_iso(text: str) -> str:
+    """`text` in the shape every supported Python's fromisoformat reads: `+00:00` for a `Z`, six fraction digits.
+
+    3.10 reads neither a `Z` nor nanoseconds (kiro-cli writes both); 3.12 does not read a lowercase `z`."""
+    text = text.strip()
+    if text[-1:] in ("z", "Z"):
+        text = text[:-1] + "+00:00"
+    return re.sub(r"\.(\d+)", lambda found: "." + found.group(1)[:6].ljust(6, "0"), text, count=1)
+
+
 def parse_timestamp(value: str | None) -> datetime | None:
     """ISO 8601 text to an aware datetime (naive is read as UTC); None when unreadable."""
-    if not value:
+    if not value or not isinstance(value, str):  # not text: an edited or corrupt cache entry
         return None
     try:
-        parsed = datetime.fromisoformat(value)
-    except (TypeError, ValueError):  # not text: an edited or corrupt cache entry
+        parsed = datetime.fromisoformat(_portable_iso(value))
+    except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 

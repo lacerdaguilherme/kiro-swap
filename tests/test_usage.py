@@ -7,6 +7,9 @@ import os
 import stat
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+from kiro_swap import usage
 from kiro_swap.models import (
     SEMANTICS_UNKNOWN,
     SEMANTICS_USED,
@@ -355,3 +358,18 @@ def test_put_gives_up_quietly_when_the_lock_stays_held(tmp_path, monkeypatch):
     with FileLock(path.with_name("usage.json.lock")):
         UsageCache(path).put("fp", _reading())  # disposable cache: no exception
     assert UsageCache(path).get("fp") is None
+
+
+@pytest.mark.parametrize("text", [
+    "2031-06-01T00:00:00Z", "2031-06-01T00:00:00z", "2031-06-01T00:00:00.000000000Z", "2031-06-01T00:00:00.5Z",
+    "2031-06-01T00:00:00+00:00", "2031-06-01T00:00:00.123456789+00:00", "2031-06-01T00:00:00",
+])
+def test_timestamps_the_aws_way_parse_on_every_supported_python(text):
+    """`Z` and nanoseconds are what kiro-cli writes; Python 3.10's fromisoformat reads neither."""
+    parsed = usage.parse_timestamp(text)
+    assert parsed is not None and parsed.utcoffset().total_seconds() == 0 and parsed.year == 2031
+
+
+@pytest.mark.parametrize("text", ["", None, "yesterday", "2031-13-01T00:00:00Z"])
+def test_a_timestamp_that_is_not_one_reads_as_none(text):
+    assert usage.parse_timestamp(text) is None
