@@ -179,7 +179,7 @@ There are no runtime dependencies (Python standard library only). The build tool
 export KSWAP_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) KSWAP_KIRO_CLI=/path/to/fake-kiro-cli
 ```
 
-Pull requests are welcome. Write a test that fails first, keep the suite green, and never put a real token, e-mail or SSO start URL in code, tests or commit messages.
+Pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Write a test that fails first, keep the suite green, and never put a real token, e-mail or SSO start URL in code, tests or commit messages. What changed in each version is in [CHANGELOG.md](CHANGELOG.md); the file and `--json` formats are in [docs/formats.md](docs/formats.md).
 
 ## Security
 

@@ -1,4 +1,4 @@
-"""The sdist ships only the source, tests, READMEs (English and Portuguese), LICENSE and pyproject: no .context/, CLAUDE.md or AGENT(S).md."""
+"""The sdist ships only the source, tests, the docs, READMEs (English and Portuguese), CHANGELOG, CONTRIBUTING, LICENSE and pyproject: no .context/, CLAUDE.md or AGENT(S).md."""
 
 import tomllib
 from pathlib import Path
@@ -8,7 +8,9 @@ PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 def test_packaging_sdist_includes_only_the_public_files():
     config = tomllib.loads(PYPROJECT.read_text())["tool"]["hatch"]["build"]["targets"]["sdist"]
-    assert sorted(config["include"]) == ["/LICENSE", "/README.md", "/README.pt-BR.md", "/pyproject.toml", "/src", "/tests"]
+    assert sorted(config["include"]) == [
+        "/CHANGELOG.md", "/CONTRIBUTING.md", "/LICENSE", "/README.md", "/README.pt-BR.md", "/docs", "/pyproject.toml", "/src", "/tests",
+    ]
 
 
 def test_the_version_is_the_same_in_pyproject_and_the_package():

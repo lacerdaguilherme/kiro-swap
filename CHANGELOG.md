@@ -1,0 +1,62 @@
+# Changelog
+
+All notable changes to kiro-swap. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [semantic versioning](https://semver.org/) while it is in alpha (a `0.x` minor may change behavior; the `--json` schemas and the export file only grow inside one `schemaVersion`, see [docs/formats.md](docs/formats.md)).
+
+## [Unreleased]
+
+### Added
+- `kswap exec -- ARGS`: runs kiro-cli on the live login and, when it exits with `1` and `UsageLimitReachedError` on stderr, switches (`--strategy best` by default, or `next-available`) and runs the same arguments again, once per account that is left. It skips accounts a `kswap run` holds, passes stderr through, returns the last exit code and never adds `--resume`.
+- `kswap export --full` (settings you set, each account's last credit reading, the active number) and `kswap import -` (read the export from standard input).
+- `kswap completion bash|zsh|fish`: completion scripts generated from the parser, completing commands, flags, values, `config` keys, files and account numbers, aliases and e-mails.
+- Settings `backups.mode` (`full` or `accounts`: copy only the login rows) and `backups.maxAgeDays` (expire old backups; `0` never). The defaults keep the old behavior.
+- `import --prune-unclaimed`.
+- `docs/formats.md`, `CONTRIBUTING.md` and issue templates.
+
+### Changed
+- `import --force` refuses, instead of silently deleting older `unclaimed` copies, when the copies it keeps would not fit in the cap of 5; add `--prune-unclaimed` to let the oldest go.
+- `purge` refuses a `KSWAP_HOME` that is not owned by the current user.
+- The command line grammar moved to its own module (`cliparse`); behavior is the same.
+
+### Fixed
+- A kiro-cli that times out is killed with its whole process group, not only the direct child (the v3 runtime may be a grandchild).
+- The credit cache is written under a lock, so two kswap processes no longer lose one another's reading.
+- A kswap killed between writing a slot and saving `sequence.json` (a login whose registration changed: `add`, `login`, `switch` write-back, `import --force`) now repairs itself on the next command instead of failing until `kswap add` is run.
+
+## [0.2.1] - 2026-12-22
+
+### Changed
+- README: install from PyPI, absolute links.
+- Release 0.2.1.
+
+## [0.2.0] - 2026-12-21
+
+### Added
+- `kswap auto`: leaves the active account when its percent of credit used reaches the limit (`--once`, `--interval`, `--cooldown`, `--strategy`, `--dry-run`, `--json`).
+- `kswap threshold` and the `autoswitch.threshold` setting (default 99).
+- `kswap run`, `map` and `unmap` (experimental): kiro-cli as one account in one process, with a profile per account and a run lock.
+- CI (tests on Python 3.12 and 3.13) and a tag-driven release to PyPI and GitHub.
+
+### Fixed
+- The run lock outlives a killed kswap, refuses symlinks and survives probes.
+- A running account is never left or entered half-way; strategies and `auto` go around busy accounts.
+- A token a killed run left in its profile is used by `switch`, `auto` and `export`; refused logins are kept in `unclaimed`.
+- `purge` removes profiles and `maps.json` and waits for runs; `remove` never orphans a profile.
+- `run` refuses an account whose slot holds no login, as `switch` does.
+- Strategies keep old readings: an exhausted account holds until `resets_on`, and stale credit still counts.
+
+## [0.1.0] - 2026-12-21
+
+The first usable version (never tagged; published as the base of 0.2.0).
+
+### Added
+- `list`, `status`, `switch` (rotate, `best`, `next-available`), `add`, `login`, `remove`, `disable`, `enable`, `alias`, `priority`, `swap`, `move`, `config`, `export`, `import`, `unclaimed`, `purge`, `upgrade`, with the cswap spellings (`--switch-to`, `--list`, ...).
+- Switching replaces only the account rows of kiro-cli's SQLite, in one transaction that is read back before it commits; the live login is written back to its own slot first, and a login that belongs to no saved account is parked in `unclaimed`.
+- `--json` for `list`, `status` and `switch` (`schemaVersion: 1`), a credit reading per account (the first `/usage` number is credits **used**), and a disaster backup before every write.
+- Files 0600 in directories 0700, atomic writes, nothing written through a symlink, every kiro-cli child run in a private directory, control characters from outside never reach the terminal.
+
+### Fixed
+- Several rounds of review and security fixes before the first release: one owner rule for a live login, a stale `whoami` never proves an owner, a one-statement snapshot read, strict validation of priority and threshold, bounded and regular-file-only import.
+
+[Unreleased]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/lacerdaguilherme/kiro-swap/releases/tag/v0.2.0

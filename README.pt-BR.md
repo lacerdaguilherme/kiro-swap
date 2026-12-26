@@ -179,7 +179,7 @@ Não há dependências em tempo de execução (só a biblioteca padrão do Pytho
 export KSWAP_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) KSWAP_KIRO_CLI=/caminho/do/kiro-cli-falso
 ```
 
-Pull requests são bem-vindos. Escreva primeiro um teste que falha, mantenha a suíte verde e nunca ponha token, e-mail ou URL de SSO reais em código, testes ou mensagens de commit.
+Pull requests são bem-vindos; leia antes o [CONTRIBUTING.md](CONTRIBUTING.md) (em inglês). Escreva primeiro um teste que falha, mantenha a suíte verde e nunca ponha token, e-mail ou URL de SSO reais em código, testes ou mensagens de commit. O que mudou em cada versão está no [CHANGELOG.md](CHANGELOG.md); os formatos do arquivo de export e do `--json` estão em [docs/formats.md](docs/formats.md) (em inglês).
 
 ## Segurança
 
