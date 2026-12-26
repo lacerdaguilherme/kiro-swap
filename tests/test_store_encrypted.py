@@ -8,7 +8,7 @@ from helpers_foundation import make_rows
 
 from kiro_swap import encryption, vault
 from kiro_swap.store import Store
-from kiro_swap.exceptions import EncryptionKeyMissing, WrongPassphrase
+from kiro_swap.exceptions import EncryptionError, EncryptionKeyMissing, WrongPassphrase
 
 
 def _enable(store, passphrase):
@@ -92,15 +92,41 @@ def test_a_damaged_sealed_unclaimed_file_is_listed_as_unreadable_and_does_not_st
     assert (tmp_path / "unclaimed" / f"{new}.json").is_file()
 
 
-def test_a_damaged_unclaimed_file_is_the_first_to_go_when_the_cap_is_reached(crypto, tmp_path):
+def test_a_sealed_unclaimed_file_the_key_does_not_open_is_never_pruned(crypto, tmp_path):
+    store = Store(tmp_path)
+    encryption.enable(tmp_path)
+    foreign = tmp_path / "unclaimed" / "deadbeef.json"
+    foreign.parent.mkdir(exist_ok=True)
+    foreign.write_text('{"kswapEncrypted": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n')
+    reports = [store.stash_unclaimed_report(make_rows(f"client-{n}")) for n in range(7)]
+    assert foreign.exists()  # a file that cannot be opened because of encryption is kept, and is not counted in the cap
+    assert not any("deadbeef" in report.pruned for report in reports)
+    assert len([p for p in (tmp_path / "unclaimed").glob("*.json") if p != foreign]) == 5
+
+
+def test_a_damaged_plain_unclaimed_file_is_the_first_to_go_when_the_cap_is_reached(crypto, tmp_path):
     store = Store(tmp_path)
     encryption.enable(tmp_path)
     damaged = tmp_path / "unclaimed" / "deadbeef.json"
     damaged.parent.mkdir(exist_ok=True)
-    damaged.write_text('{"kswapEncrypted": 1, "nonce": "AAAAAAAAAAAAAAAA", "data": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n')
+    damaged.write_bytes(b"\xff\xfe")
     for n in range(6):
         store.stash_unclaimed(make_rows(f"client-{n}"))
     assert not damaged.exists() and store.unclaimed_count() == 5
+
+
+def test_with_encryption_json_gone_sealed_unclaimed_files_are_kept_and_the_restore_error_is_raised(crypto, tmp_path):
+    store = Store(tmp_path)
+    encryption.enable(tmp_path)
+    for n in range(5):
+        store.stash_unclaimed(make_rows(f"client-{n}"))
+    (tmp_path / vault.STATE_NAME).unlink()
+    before = sorted(p.name for p in (tmp_path / "unclaimed").glob("*.json"))
+    with pytest.raises(EncryptionError, match="restore encryption.json"):
+        store.stash_unclaimed(make_rows("client-new"))
+    with pytest.raises(EncryptionError, match="restore encryption.json"):
+        store.list_unclaimed()
+    assert sorted(p.name for p in (tmp_path / "unclaimed").glob("*.json")) == before  # nothing deleted, no plain login added
 
 
 def test_a_wrong_passphrase_is_still_an_error_for_the_unclaimed_list_not_a_list_of_unreadable_files(crypto, tmp_path, monkeypatch):

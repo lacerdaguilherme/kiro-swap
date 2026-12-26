@@ -438,6 +438,7 @@ class Store:
             if not (path.exists() or path.is_symlink()):
                 break
         ensure_dir(path.parent)
+        self._unclaimed_entries()  # raises before anything is written when the sealed files cannot be told apart from lost ones
         vault.write_json(path, _rows_to_json(rows), self.root)
         return UnclaimedStash(uid, self._prune_unclaimed())
 
@@ -445,25 +446,32 @@ class Store:
         """`stash_unclaimed_report(rows).id`; use the report when the caller must warn about a pruned login."""
         return self.stash_unclaimed_report(rows).id
 
-    def _unclaimed_entries(self) -> list[tuple[str, Path, Any]]:
-        """(savedAt, path, parsed) oldest first; an unreadable file (damaged, or sealed under another key) counts as oldest."""
+    def _unclaimed_entries(self) -> list[tuple[str, Path, Any, bool]]:
+        """(savedAt, path, parsed, locked) oldest first. A damaged plain file counts as oldest; a sealed file the key does
+        not open is `locked` (kept by pruning). A sealed file with `encryption.json` gone is an error, not a lock."""
         folder = self.root / UNCLAIMED_DIR
         found = []
         paths = list(folder.glob("*.json")) if folder.is_dir() else []
         if paths:
             self.cipher()  # no passphrase or a wrong one is an error of its own, not a folder of unreadable files
         for path in paths:
+            locked = False
             try:
                 raw = vault.read_json(path, self.root)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
-            except (OSError, ValueError, ValidationError, EncryptionError):  # a file the right key does not open is damaged
+            except EncryptionError:
+                if vault.read_state(self.root) is None:
+                    raise  # "restore encryption.json": nothing may be pruned or listed as unreadable meanwhile
+                raw, saved, locked = None, "", True
+            except (OSError, ValueError, ValidationError):
                 raw, saved = None, ""
-            found.append((saved if isinstance(saved, str) else "", path, raw))
+            found.append((saved if isinstance(saved, str) else "", path, raw, locked))
         return sorted(found, key=lambda e: (e[0], e[1].name))
 
     def _prune_unclaimed(self) -> tuple[str, ...]:
+        """Delete the oldest beyond UNCLAIMED_CAP. Locked files (sealed, not opened by the key) are neither counted nor deleted."""
         pruned = []
-        for _stamp, path, _name in self._unclaimed_entries()[:-UNCLAIMED_CAP]:
+        for _stamp, path, _raw, _locked in [e for e in self._unclaimed_entries() if not e[3]][:-UNCLAIMED_CAP]:
             path.unlink(missing_ok=True)
             pruned.append(path.stem)
         return tuple(pruned)
@@ -476,7 +484,7 @@ class Store:
     def list_unclaimed(self) -> list[dict[str, Any]]:
         """Metadata only (id, savedAt, fingerprint, token types, expiry, key names): no values."""
         out = []
-        for saved, path, raw in self._unclaimed_entries():
+        for saved, path, raw, _locked in self._unclaimed_entries():
             item: dict[str, Any] = {"id": path.stem, "savedAt": saved or None}
             try:
                 rows = _rows_from_json(raw, path.name)
