@@ -23,7 +23,7 @@ from helpers_data import bundle, entry, fake_tool, tool_calls, write_bundle
 from helpers_db import make_db, sample_rows
 from helpers_switch import rows_for
 
-from kiro_swap import __version__, cli, kirodb, listing, paths
+from kiro_swap import __version__, cli, cliparse, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
 from kiro_swap.models import Usage
 
@@ -65,7 +65,7 @@ def live_fingerprint(w) -> str | None:
     ],
 )
 def test_st_006_ac_1_legacy_spellings_translate_to_the_subcommand_form(legacy, canonical):
-    assert cli.translate(legacy) == canonical
+    assert cliparse.translate(legacy) == canonical
 
 
 @pytest.mark.parametrize("argv", [["--switch-to"], ["--switch-to", "--force"], ["--remove-account"], ["--export"]])
@@ -86,12 +86,12 @@ def test_st_006_ac_1_a_legacy_flag_that_needs_a_value_without_one_is_a_usage_err
     (["--switch-to="], ["switch", ""]),
 ])
 def test_st_006_ac_1_a_legacy_flag_with_equals_translates_like_the_spaced_form(legacy, canonical):
-    assert cli.translate(legacy) == canonical
+    assert cliparse.translate(legacy) == canonical
 
 
 @pytest.mark.parametrize("argv", [["--list=1"], ["--bogus=2"]])
 def test_st_006_ac_1_equals_on_a_flag_without_operand_or_unknown_is_left_to_the_parser(argv):
-    assert cli.translate(argv)[0] == argv[0]
+    assert cliparse.translate(argv)[0] == argv[0]
 
 
 def test_st_006_ac_1_legacy_equals_form_runs_the_command(tmp_path, monkeypatch, capsys):
@@ -104,7 +104,7 @@ def test_st_006_ac_1_legacy_equals_form_runs_the_command(tmp_path, monkeypatch, 
 
 
 def test_st_006_ac_1_a_legacy_optional_value_is_not_taken_from_a_flag():
-    assert cli.translate(["--login", "--alias", "x"]) == ["login", "--alias", "x"]
+    assert cliparse.translate(["--login", "--alias", "x"]) == ["login", "--alias", "x"]
 
 
 def test_st_006_ac_1_legacy_list_and_ls_print_what_list_prints(tmp_path, monkeypatch, capsys):
@@ -679,13 +679,13 @@ def test_st_006_ac_1_export_of_the_active_account_carries_the_token_kiro_cli_hol
     assert exported[2] == dict(w.store.read_slot(w.store.load().accounts[2]).auth_kv)
 
 
-def test_st_006_ac_1_help_does_not_promise_stdin_import_or_export_full(tmp_path, monkeypatch, capsys):
+def test_help_documents_stdin_import_and_export_full(tmp_path, monkeypatch, capsys):
     cli_world(tmp_path, monkeypatch)
 
     text = run(capsys, "help").out
 
-    assert "import reads a file only" in text and "--full" not in text
-    assert run(capsys, "import", "-").code == 1 and run(capsys, "export", "x", "--full").code == 2
+    assert "import '-' reads stdin" in text and "--full" in text
+    assert run(capsys, "export", str(tmp_path / "out.json"), "--full").code == 0
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):
@@ -805,9 +805,8 @@ def test_st_006_ac_1_the_kiro_cli_environment_is_clean_and_resolved_by_kirocli(t
 
 NOT_IMPLEMENTED = [
     ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"],
-    ["rc"], ["remote-control"], ["tui"], ["watch"],
-    ["--tui"], ["--watch"], ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
-    ["--json", "tui"],
+    ["rc"], ["remote-control"],
+    ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
     ["list", "--model", "x"], ["switch", "--strategy", "best", "--model", "x"], ["login", "--sso"], ["login", "--browser"],
 ]
 
@@ -1343,3 +1342,10 @@ def test_st_006_ac_5_module_entry_point_exits_with_the_code_of_main(tmp_path):
 
     assert done.returncode == 0 and done.stdout == f"kswap {__version__}\n"
     assert bad.returncode == 2
+
+
+def test_the_help_has_no_color_codes_even_when_the_python_would_add_them(monkeypatch):
+    """Python 3.14 colors argparse's help on a terminal (FORCE_COLOR); kswap's help is plain text."""
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert "\x1b" not in cliparse.build_parser().format_help()

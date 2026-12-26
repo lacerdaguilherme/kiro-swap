@@ -7,6 +7,9 @@ import os
 import stat
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+from kiro_swap import usage
 from kiro_swap.models import (
     SEMANTICS_UNKNOWN,
     SEMANTICS_USED,
@@ -163,7 +166,7 @@ def test_st_005_ac_2_cache_files_are_private_and_written_atomically(tmp_path):
     UsageCache(path).put("fp", _reading())
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    assert [p.name for p in path.parent.iterdir()] == ["usage.json"]  # no temp file left
+    assert sorted(p.name for p in path.parent.iterdir()) == ["usage.json", "usage.json.lock"]  # no temp file left
 
 
 def test_st_005_ac_2_cache_put_does_not_follow_a_symlink_at_the_target(tmp_path):
@@ -323,3 +326,50 @@ def test_used_percent_is_zero_after_the_reset_and_unknown_without_a_proven_readi
     assert used_percent(_read(percent=100.0, resets_on="2026-12-20", fetched="2026-12-01T00:00:00+00:00"), _NOW) == 0.0
     assert used_percent(_read(semantics="unknown"), _NOW) is None
     assert used_percent(Usage(), _NOW) is None
+
+
+# --- the cache read-modify-write is serialized -----------------------------------------------------
+
+
+def test_put_waits_for_the_cache_lock_so_two_writers_keep_both_entries(tmp_path):
+    import threading
+
+    from kiro_swap.locking import FileLock
+
+    path = tmp_path / "cache" / "usage.json"
+    cache = UsageCache(path)
+    cache.put("fp-aaaa", _reading(used=1.0))
+    done = threading.Event()
+    with FileLock(path.with_name("usage.json.lock")):
+        worker = threading.Thread(target=lambda: (cache.put("fp-bbbb", _reading(used=2.0)), done.set()))
+        worker.start()
+        assert not done.wait(0.3)  # the writer is held back by the lock
+    worker.join(5)
+    assert done.is_set()
+    assert cache.get("fp-aaaa").used == 1.0 and cache.get("fp-bbbb").used == 2.0
+
+
+def test_put_gives_up_quietly_when_the_lock_stays_held(tmp_path, monkeypatch):
+    import kiro_swap.usage as usage_module
+    from kiro_swap.locking import FileLock
+
+    path = tmp_path / "cache" / "usage.json"
+    monkeypatch.setattr(usage_module, "LOCK_TIMEOUT_SECONDS", 0.1)
+    with FileLock(path.with_name("usage.json.lock")):
+        UsageCache(path).put("fp", _reading())  # disposable cache: no exception
+    assert UsageCache(path).get("fp") is None
+
+
+@pytest.mark.parametrize("text", [
+    "2031-06-01T00:00:00Z", "2031-06-01T00:00:00z", "2031-06-01T00:00:00.000000000Z", "2031-06-01T00:00:00.5Z",
+    "2031-06-01T00:00:00+00:00", "2031-06-01T00:00:00.123456789+00:00", "2031-06-01T00:00:00",
+])
+def test_timestamps_the_aws_way_parse_on_every_supported_python(text):
+    """`Z` and nanoseconds are what kiro-cli writes; Python 3.10's fromisoformat reads neither."""
+    parsed = usage.parse_timestamp(text)
+    assert parsed is not None and parsed.utcoffset().total_seconds() == 0 and parsed.year == 2031
+
+
+@pytest.mark.parametrize("text", ["", None, "yesterday", "2031-13-01T00:00:00Z"])
+def test_a_timestamp_that_is_not_one_reads_as_none(text):
+    assert usage.parse_timestamp(text) is None

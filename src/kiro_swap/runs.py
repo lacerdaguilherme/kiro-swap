@@ -44,6 +44,7 @@ from .models import Account, AccountRows
 from .ownership import WRITEBACK_OLDER, writeback_problem
 from .store import Roster, Store
 from .textsafe import printable
+from .i18n import _
 
 LOCK_SUFFIX = ".lock"
 XDG_NAME = "xdg"
@@ -57,7 +58,7 @@ _LOCK_WAIT = 0.01
 Runner = Callable[[Sequence[str], Mapping[str, str]], int]
 
 
-def _child_env(base: Mapping[str, str], xdg: Path | None = None) -> dict[str, str]:
+def child_env(base: Mapping[str, str], xdg: Path | None = None) -> dict[str, str]:
     """kswap's clean environment for kiro-cli, but with the user's own colors: this child is interactive."""
     env = clean_env(base, xdg_data_home=xdg)
     if "NO_COLOR" in base:
@@ -76,7 +77,7 @@ def _lock_path(account: Account) -> Path:
 
 
 def _label(account: Account) -> str:
-    return printable(f"account {account.number} ({account.email})")
+    return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
 
 # --- the run lock ------------------------------------------------------------------------------------------
@@ -94,7 +95,7 @@ class RunLock:
     def fd(self) -> int:
         """The locked descriptor, to be handed to the child (`pass_fds`) so the lock outlives kswap."""
         if self._fd is None:
-            raise KswapError("the run lock is not held")
+            raise KswapError(_("the run lock is not held"))
         return self._fd
 
     def __enter__(self) -> "RunLock":
@@ -121,7 +122,7 @@ def _open_lock(path: Path, flags: int) -> int:
         return os.open(path, flags | os.O_NOFOLLOW, FILE_MODE)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise StoreError(f"refusing to use {path}: it is a symlink; remove it") from None
+            raise StoreError(_("refusing to use {path}: it is a symlink; remove it", path=path)) from None
         raise
 
 
@@ -143,8 +144,8 @@ def _read_pid(fd: int) -> int | None:
 
 
 def _busy_message(account: Account, pid: int | None) -> str:
-    who = f" (PID {pid})" if pid else ""
-    return f"{_label(account)} has a `kswap run` in progress{who}; nothing was changed. Wait for it to end"
+    who = _(" (PID {pid})", pid=pid) if pid else ""
+    return _("{label} has a `kswap run` in progress{who}; nothing was changed. Wait for it to end", label=_label(account), who=who)
 
 
 def _probe(lock: Path) -> tuple[bool, int | None]:
@@ -223,7 +224,7 @@ def _create_database(profile_kiro: Path, cli: Path, env: Mapping[str, str]) -> P
         except KiroCliError:
             pass  # judged by the file below
         if not db.is_file():
-            raise KiroCliError(f"kiro-cli did not create its database in the profile {profile_kiro}")
+            raise KiroCliError(_("kiro-cli did not create its database in the profile {profile_kiro}", profile_kiro=profile_kiro))
     return db
 
 
@@ -235,21 +236,21 @@ def _sync_login(store: Store, account: Account, db: Path, slot: AccountRows) -> 
 
     def keep(current: AccountRows, why: str) -> None:
         stash = store.stash_unclaimed_report(current)
-        warnings.append(f"the login in the profile of {_label(account)} {why}; it was kept in unclaimed ({stash.id})")
+        warnings.append(_("the login in the profile of {label} {why}; it was kept in unclaimed ({id})", label=_label(account), why=why, id=stash.id))
 
     def decide(current: AccountRows) -> AccountRows | None:
         if current.token_type is None:
             return slot
         if current.fingerprint != slot.fingerprint:
-            keep(current, "was another account's")
+            keep(current, _("was another account's"))
             return slot
         problem = writeback_problem(current, slot)
         if problem is None:
             if current.auth_kv != slot.auth_kv:
                 store.write_slot(account.id, current)
             return None
-        if problem != WRITEBACK_OLDER and current.auth_kv != slot.auth_kv:
-            keep(current, f"could not be saved to the slot ({problem})")
+        if problem != _(WRITEBACK_OLDER) and current.auth_kv != slot.auth_kv:
+            keep(current, _("could not be saved to the slot ({problem})", problem=problem))
         return slot
 
     kirodb.swap_account_rows(db, decide)
@@ -264,9 +265,9 @@ def prepare_profile(
     An account whose slot holds no login is refused, as `switch` does, before anything is created."""
     slot = store.read_slot(account)
     if slot.token_type is None:
-        raise ConfigError(f"account {account.number} has no stored login")
+        raise ConfigError(_("account {number} has no stored login", number=account.number))
     xdg = ensure_dir(profile_dir(account) / XDG_NAME)
-    env = _child_env(base_env, xdg)
+    env = child_env(base_env, xdg)
     profile_kiro = ensure_dir(xdg / "kiro-cli")
     db = _create_database(profile_kiro, cli, env)
     _share_runtime(profile_kiro, paths.kiro_data_dir())
@@ -302,7 +303,7 @@ def reconcile(store: Store, account: Account) -> list[str]:
     if rows is None:
         return []
     store.write_slot(account.id, rows)
-    return [f"{_label(account)}: the slot was updated from the login a `kswap run` left in its profile"]
+    return [_("{label}: the slot was updated from the login a `kswap run` left in its profile", label=_label(account))]
 
 
 def freshest_login(account: Account, slot: AccountRows) -> AccountRows:
@@ -319,15 +320,39 @@ def write_back(store: Store, account: Account) -> list[str]:
             return []
         if rows.fingerprint != slot.fingerprint:
             stash = store.stash_unclaimed_report(rows)
-            return [f"the login in the profile is no longer {_label(account)}'s; it was kept in unclaimed ({stash.id})"]
+            return [_("the login in the profile is no longer {label}'s; it was kept in unclaimed ({id})", label=_label(account), id=stash.id)]
         problem = writeback_problem(rows, slot)
         if problem is None:
             store.write_slot(account.id, rows)
             return []
-        if problem == WRITEBACK_OLDER:  # the slot moved on during the run: nothing worth keeping
-            return [f"the login was not saved to account {account.number}: {problem}"]
+        if problem == _(WRITEBACK_OLDER):  # the slot moved on during the run: nothing worth keeping
+            return [_("the login was not saved to account {number}: {problem}", number=account.number, problem=problem)]
         stash = store.stash_unclaimed_report(rows)
-        return [f"the login was not saved to account {account.number}: {problem}; it was kept in unclaimed ({stash.id})"]
+        return [_("the login was not saved to account {number}: {problem}; it was kept in unclaimed ({id})",
+                  number=account.number, problem=problem, id=stash.id)]
+
+
+def profile_has_login(account: Account) -> bool:
+    """Whether the account's run profile holds login rows in its database. Read-only; False when unreadable."""
+    db = _profile_db(account)
+    try:
+        return db.is_file() and bool(kirodb.read_account_rows(db).auth_kv)
+    except KswapError:
+        return False
+
+
+def scrub_profile(store: Store, account: Account) -> list[str]:
+    """With encryption at rest on, take the login out of the account's run profile once it is safe in the slot
+    (call it after `write_back`, with the run lock held). kiro-cli opens the profile's database as plain SQLite,
+    so the only way to keep a login out of it at rest is to remove it; the next run puts the slot's login back.
+    Returns warnings; encryption off means nothing is touched."""
+    if store.cipher() is None:
+        return []
+    try:
+        kirodb.swap_account_rows(_profile_db(account), lambda rows: AccountRows() if rows.auth_kv else None, scrub=True)
+    except KswapError as exc:
+        return [_("the login stays in plain text in the profile of {label}: {exc}", label=_label(account), exc=exc)]
+    return []
 
 
 def remove_profile(account: Account) -> None:
@@ -341,11 +366,18 @@ def remove_profile(account: Account) -> None:
         if not isinstance(exc, FileNotFoundError):  # already gone is what we want
             failures.append(printable(getattr(exc, "strerror", None) or type(exc).__name__))
 
+    def note_old(func: Callable, path: str, exc_info: tuple) -> None:  # Python < 3.12 passes (type, value, traceback)
+        note(func, path, exc_info[1])
+
     if not profile.is_symlink():
-        shutil.rmtree(profile, onexc=note)
+        try:
+            shutil.rmtree(profile, onexc=note)
+        except TypeError:  # `onexc` is new in Python 3.12; 3.10 and 3.11 only know `onerror`
+            shutil.rmtree(profile, onerror=note_old)
     _lock_path(account).unlink(missing_ok=True)
     if failures:
-        raise StoreError(f"could not delete the profile of {_label(account)} ({failures[0]}); delete {profile} by hand")
+        raise StoreError(_("could not delete the profile of {label} ({failures}); delete {profile} by hand",
+                           label=_label(account), failures=failures[0], profile=profile))
 
 
 # --- running -----------------------------------------------------------------------------------------------
@@ -359,7 +391,7 @@ class RunResult:
 
 
 @contextlib.contextmanager
-def _forward_signals(child: subprocess.Popen) -> Iterator[None]:
+def forward_signals(child: subprocess.Popen) -> Iterator[None]:
     """SIGTERM and SIGHUP sent to kswap go to the child (Ctrl-C already reaches it as the foreground group)."""
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -373,7 +405,7 @@ def _forward_signals(child: subprocess.Popen) -> Iterator[None]:
             signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
 
 
-def _exit_code(returncode: int) -> int:
+def exit_code(returncode: int) -> int:
     return 128 - returncode if returncode < 0 else returncode
 
 
@@ -384,11 +416,11 @@ def inherit_terminal(argv: Sequence[str], env: Mapping[str, str], *, pass_fds: S
     try:
         child = subprocess.Popen(list(argv), env=dict(env), pass_fds=tuple(pass_fds))
     except OSError as exc:
-        raise KiroCliError(f"cannot run kiro-cli: {exc.strerror or exc}") from None
-    with _forward_signals(child):
+        raise KiroCliError(_("cannot run kiro-cli: {strerror}", strerror=exc.strerror or exc)) from None
+    with forward_signals(child):
         while True:
             try:
-                return _exit_code(child.wait())
+                return exit_code(child.wait())
             except KeyboardInterrupt:
                 continue
 
@@ -412,14 +444,15 @@ def run_account(
             roster = store.load()
             current = roster.accounts.get(account.number)
             if current is None or current.id != account.id:
-                raise KswapError("the accounts changed while starting; nothing was run, run the command again")
+                raise KswapError(_("the accounts changed while starting; nothing was run, run the command again"))
             lock = held.enter_context(RunLock(current))
             run = runner or functools.partial(inherit_terminal, pass_fds=(lock.fd,))
             live = _is_live(store, roster, current)
-            env, warnings = (_child_env(base_env), []) if live else prepare_profile(store, current, cli, base_env)
+            env, warnings = (child_env(base_env), []) if live else prepare_profile(store, current, cli, base_env)
         try:
             code = run([str(cli), *args], env)
         finally:
             if not live:
                 warnings.extend(write_back(store, current))
+                warnings.extend(scrub_profile(store, current))
     return RunResult(code, "live" if live else "profile", tuple(warnings))

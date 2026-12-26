@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from typing import Iterator, Mapping
 
 from .exceptions import KiroCliError
 from .textsafe import is_clean
+from .i18n import _
 
 CLI_NAME = "kiro-cli"
 ENV_OVERRIDE = "KSWAP_KIRO_CLI"
@@ -29,11 +31,14 @@ SHIM_PEEK_BYTES = 4096
 
 # variables that would point kiro-cli at another login or database (DD-13). KIRO_DATA_DIR was
 # measured to have no effect on the database and stays dropped as harmless.
-# [A MEDIR] KIRO_TEST_DB_PATH: the name is in the binary; that it moves the database
+# [to be measured] KIRO_TEST_DB_PATH: the name is in the binary; that it moves the database
 # is not measured, so it is dropped to be safe. KIRO_RUNTIME_DIR is likewise unmeasured and kept.
 DROPPED_ENV = (
     "KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID", "KIRO_TEST_DB_PATH",
 )
+# KSWAP_PASSPHRASE opens every sealed file: no child process (kiro-cli, its agent tools and MCP servers, the
+# upgrade tool) has a use for it, so none gets it.
+SECRET_ENV = ("KSWAP_PASSPHRASE",)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+[\w.+-]*)")
@@ -76,7 +81,7 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
     if override:
         path = Path(os.path.abspath(override))
         if not _is_executable_file(path):
-            raise KiroCliError(f"{ENV_OVERRIDE} is not an executable file: {override}")
+            raise KiroCliError(_("{env_override} is not an executable file: {override}", env_override=ENV_OVERRIDE, override=override))
         return path
     for entry in env.get("PATH", "").split(os.pathsep):
         if not entry or not os.path.isabs(entry):
@@ -84,7 +89,7 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
         candidate = Path(entry) / CLI_NAME
         if _is_executable_file(candidate) and not _is_shim(candidate):
             return candidate
-    raise KiroCliError("kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)")
+    raise KiroCliError(_("kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)"))
 
 
 def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> dict[str, str]:
@@ -93,7 +98,7 @@ def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> 
     A relative or empty XDG_DATA_HOME is dropped: paths.py ignores it too (the XDG rule), so the
     child and kswap then look at the same database.
     """
-    env = {k: v for k, v in base.items() if k not in DROPPED_ENV}
+    env = {k: v for k, v in base.items() if k not in DROPPED_ENV and k not in SECRET_ENV}
     if not os.path.isabs(env.get("XDG_DATA_HOME", "/")):
         del env["XDG_DATA_HOME"]
     if xdg_data_home is not None:
@@ -112,31 +117,40 @@ def private_cwd() -> Iterator[str]:
     try:
         workdir = tempfile.mkdtemp(prefix="kswap-kiro-")
     except OSError as exc:  # disk full, bad TMPDIR: the caller's failure path, not a traceback
-        raise KiroCliError(f"cannot create a private directory to run kiro-cli in: {exc.strerror or exc}") from None
+        raise KiroCliError(_("cannot create a private directory to run kiro-cli in: {strerror}", strerror=exc.strerror or exc)) from None
     try:
         yield workdir
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+DRAIN_SECONDS = 2.0  # after the kill: how long to wait for the pipes to close
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """SIGKILL the child's whole process group: the v3 runtime may be a grandchild that would outlive it."""
+    with contextlib.suppress(OSError):  # the group is already gone
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
 def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float):
+    """Run kiro-cli in a private directory, in its own process group; on a timeout the whole group is killed."""
     try:
         with private_cwd() as workdir:
-            return subprocess.run(
-                [str(cli), *args],
-                env=dict(env),
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=timeout,
-                stdin=subprocess.DEVNULL,
-                check=False,
+            proc = subprocess.Popen(
+                [str(cli), *args], env=dict(env), cwd=workdir, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
             )
-    except subprocess.TimeoutExpired:
-        raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=DRAIN_SECONDS)
+                raise KiroCliError(_("kiro-cli {command} timed out after {timeout:g}s", command=args[0], timeout=timeout)) from None
+            return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     except OSError as exc:
-        raise KiroCliError(f"cannot run kiro-cli {args[0]}: {exc.strerror or exc}") from None
+        raise KiroCliError(_("cannot run kiro-cli {command}: {strerror}", command=args[0], strerror=exc.strerror or exc)) from None
 
 
 @dataclass(frozen=True)
@@ -165,11 +179,11 @@ def whoami(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> WhoAmI:
     if start < 0:
         if "not logged in" in out.lower():
             return WhoAmI(None, None, None, None)
-        raise KiroCliError(f"kiro-cli whoami gave no JSON (exit {proc.returncode})")
+        raise KiroCliError(_("kiro-cli whoami gave no JSON (exit {returncode})", returncode=proc.returncode))
     try:
-        data, _ = json.JSONDecoder().raw_decode(out[start:])
+        data, _end = json.JSONDecoder().raw_decode(out[start:])
     except ValueError:
-        raise KiroCliError("kiro-cli whoami JSON is unreadable") from None
+        raise KiroCliError(_("kiro-cli whoami JSON is unreadable")) from None
     return WhoAmI(
         account_type=_text_or_none(data.get("accountType")),
         start_url=_text_or_none(data.get("startUrl")),
@@ -208,7 +222,7 @@ def running_pids(cli: Path, proc_root: Path = Path("/proc")) -> list[int]:
     The parent is NOT skipped: a kiro-cli that is our parent (`bash -c 'kswap switch'` run by it)
     is a running kiro-cli that the switch must warn about (ST-003/AC-6).
 
-    [A MEDIR] heuristic: a process counts when its exe is the same file as `cli`, or is a
+    [to be measured] heuristic: a process counts when its exe is the same file as `cli`, or is a
     `chat-cli*` runtime binary under a `kiro-cli/run/` directory. Which processes the
     kiro-cli v3 really spawns was not measured.
     """
@@ -236,5 +250,5 @@ def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
     """
     proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout)
     if proc.returncode != 0:
-        raise KiroCliError(f"kiro-cli /usage exited with {proc.returncode}")
+        raise KiroCliError(_("kiro-cli /usage exited with {returncode}", returncode=proc.returncode))
     return strip_ansi(proc.stdout + proc.stderr)

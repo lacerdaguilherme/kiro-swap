@@ -413,3 +413,30 @@ def test_the_loop_in_a_worker_thread_leaves_the_signals_alone(world, tmp_path):
     worker.join(10)
 
     assert not worker.is_alive() and seen == ["none", "stopped"] and signal.getsignal(signal.SIGTERM) == before
+
+
+def test_the_backup_settings_reach_the_switch_of_auto(world, tmp_path):
+    import sqlite3
+
+    set_live_usage(world, 9900)
+    ctx = replace(make_context(world, tmp_path), backups_mode="accounts")
+    seed(world, ctx.cache, {2: reading(5000), 3: reading(1000)})
+
+    assert run_tick(ctx, Options()).action == "switched"
+
+    (backup,) = (world.root / "backups").iterdir()
+    conn = sqlite3.connect(f"file:{backup}?mode=ro", uri=True)
+    try:
+        assert {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"auth_kv", "state"}
+    finally:
+        conn.close()
+
+
+def test_a_message_that_starts_with_the_account_keeps_the_case_of_its_e_mail(world, tmp_path, monkeypatch):
+    """The first letter is made a capital; the rest of "account 1 (User@Example.com)" is not lowercased."""
+    monkeypatch.setattr(autoswitch, "_label", lambda account: f"account {account.number} (User@Example.com)")
+    set_live_usage(world, 9000)
+
+    out = tick(world, tmp_path)
+
+    assert out.message.startswith("Account 1 (User@Example.com): 90% used")

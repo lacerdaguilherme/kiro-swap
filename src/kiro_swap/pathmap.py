@@ -16,6 +16,7 @@ from .fsutil import atomic_write_json, read_json
 from .locking import FileLock
 from .models import Account
 from .store import Roster
+from .i18n import _
 
 SCHEMA_VERSION = 1
 
@@ -32,10 +33,11 @@ def load() -> dict[str, str]:
     except FileNotFoundError:
         return {}
     except (OSError, ValidationError) as exc:
-        raise StoreError(f"cannot read {paths.maps_file()}: {exc}") from exc
+        raise StoreError(_("cannot read {maps_file}: {exc}", maps_file=paths.maps_file(), exc=exc)) from exc
     maps = raw.get("maps") if isinstance(raw, dict) and raw.get("schemaVersion") == SCHEMA_VERSION else None
     if not isinstance(maps, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in maps.items()):
-        raise StoreError(f"{paths.maps_file()} is not a kswap maps file (schemaVersion {SCHEMA_VERSION})")
+        raise StoreError(_("{maps_file} is not a kswap maps file (schemaVersion {schema_version})",
+                           maps_file=paths.maps_file(), schema_version=SCHEMA_VERSION))
     return dict(maps)
 
 
@@ -47,7 +49,7 @@ def add(path: str, account: Account) -> str:
     """Map an existing directory to `account`; returns the stored (normalized) directory."""
     directory = normalize(path)
     if not os.path.isdir(directory):
-        raise ValidationError(f"{directory} is not a directory")
+        raise ValidationError(_("{directory} is not a directory", directory=directory))
     with FileLock(paths.lock_file()):
         maps = load()
         _save({**maps, directory: account.id})

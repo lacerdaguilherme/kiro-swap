@@ -28,6 +28,7 @@ from .models import (
 from .ownership import REGION_KEY, START_URL_KEY, email_matches, find_owner, live_identity, profile_arn, state_text
 from .store import Roster, Store
 from .textsafe import printable
+from .i18n import _
 
 Confirm = Callable[[str], bool]
 
@@ -56,9 +57,9 @@ def _edit_roster(store: Store, edit: Callable[[Roster], Roster]) -> Roster:
 def _ask(prompt: str, confirm: Confirm | None, *, hint: str) -> None:
     """Ask the question; a missing callback cannot ask, which is an error, and `no` raises Declined."""
     if confirm is None:
-        raise ValidationError(f"{prompt}\nThere is no way to ask here; {hint}")
+        raise ValidationError(_("{prompt}\nThere is no way to ask here; {hint}", prompt=prompt, hint=hint))
     if not confirm(prompt):
-        raise Declined("cancelled; nothing was changed")
+        raise Declined(_("cancelled; nothing was changed"))
 
 
 # --- add -----------------------------------------------------------------------------------------
@@ -87,7 +88,7 @@ class Plan:
 def _read_live(db) -> AccountRows:
     live = kirodb.read_account_rows(db)
     if live.token_type is None:
-        raise EmptyLiveLogin("there is no live kiro-cli login to add; run `kiro-cli login` first")
+        raise EmptyLiveLogin(_("there is no live kiro-cli login to add; run `kiro-cli login` first"))
     kirodb.validate_rows(live)
     return live
 
@@ -95,7 +96,7 @@ def _read_live(db) -> AccountRows:
 def _identity(live: AccountRows, who: WhoAmI, version: str | None) -> Identity:
     if not who.logged_in or not who.email:
         raise ValidationError(
-            "kiro-cli whoami gave no e-mail for the live login (no network?); nothing was saved, try again online"
+            _("kiro-cli whoami gave no e-mail for the live login (no network?); nothing was saved, try again online")
         )
     token_type = live.token_type
     assert token_type is not None  # _read_live refused a login without a token
@@ -118,8 +119,8 @@ def find_existing(roster: Roster, ident: Identity) -> Account | None:
     owner = find_owner(roster, fingerprint=ident.fingerprint, email=ident.email, start_url=ident.start_url)
     twins = email_matches(roster, email=ident.email, start_url=ident.start_url)
     if owner is None and len(twins) > 1:
-        numbers = " and ".join(str(a.number) for a in twins)
-        raise AmbiguousAccount(f"accounts {numbers} both match {printable(ident.email)}; remove one with `kswap remove` and run this again")
+        numbers = _(" and ").join(str(a.number) for a in twins)
+        raise AmbiguousAccount(_("accounts {numbers} both match {email}; remove one with `kswap remove` and run this again", numbers=numbers, email=printable(ident.email)))
     return owner
 
 
@@ -165,10 +166,10 @@ def _confirm_overwrite(store: Store, ident: Identity, slot: int | None, confirm:
     plan = _plan(store, store.load(), ident, slot)
     if plan.replaced is None:
         return None
-    prompt = f"Slot {slot} already holds account {printable(plan.replaced.email)}. Overwrite slot {slot}? [y/N]"
+    prompt = _("Slot {slot} already holds account {email}. Overwrite slot {slot}? [y/N]", slot=slot, email=printable(plan.replaced.email))
     if no_input:
         confirm = None
-    _ask(prompt, confirm, hint=f"slot {slot} is used by another account and is not overwritten without confirmation")
+    _ask(prompt, confirm, hint=_("slot {slot} is used by another account and is not overwritten without confirmation", slot=slot))
     return plan.replaced
 
 
@@ -177,10 +178,10 @@ def _store_login(store: Store, db, live: AccountRows, ident: Identity, slot: int
     roster = store.load()
     plan = _plan(store, roster, ident, slot)
     if plan.replaced is not None and (confirmed is None or confirmed.id != plan.replaced.id):
-        raise ConfigError(f"slot {slot} changed while waiting for the answer; nothing was changed, run add again")
+        raise ConfigError(_("slot {slot} changed while waiting for the answer; nothing was changed, run add again", slot=slot))
     rows = _read_live(db)
     if live_identity(rows) != live_identity(live):
-        raise ValidationError("the live login changed while adding; nothing was saved, run add again")
+        raise ValidationError(_("the live login changed while adding; nothing was saved, run add again"))
     account = new_account(store, plan, ident)
     placed = _place(roster, plan, account)
     if alias is not None:
@@ -196,15 +197,22 @@ def commit_login(store: Store, account: Account, roster: Roster, rows: AccountRo
     """Under the lock: write the slot, then the roster; the slot is put back if the roster fails.
 
     A hard kill between the two writes of a login whose fingerprint changed leaves the slot ahead
-    of the roster (`read_slot` then names the repair); the token itself is in the slot.
+    of the roster; a note in `pending/` lets the next command bring the roster in line.
     """
     previous = previous_rows(store, existing)
+    ahead = existing is not None and existing.fingerprint != rows.fingerprint
+    if ahead:  # a kill between the two writes is made good by the next command (Store.repair_pending)
+        store.mark_pending(account.id, rows.fingerprint)
     store.write_slot(account.id, rows)
     try:
         store.save(roster)
     except BaseException:
         undo_slot(store, account, previous)
+        if ahead:
+            store.clear_pending(account.id)
         raise
+    if ahead:
+        store.clear_pending(account.id)
 
 
 def previous_rows(store: Store, existing: Account | None) -> AccountRows | None:
@@ -244,7 +252,7 @@ def add_account(
     """
     new_alias = None if alias is None else normalize_alias(alias)
     if slot is not None and not 1 <= slot <= MAX_SLOT:
-        raise ValidationError(f"slot must be between 1 and {MAX_SLOT}")
+        raise ValidationError(_("slot must be between 1 and {max_slot}", max_slot=MAX_SLOT))
     db = paths.kiro_db()
     live = _read_live(db)
     ident = _identity(live, whoami(cli, env), kiro_cli_version(cli, env))
@@ -290,19 +298,20 @@ def remove_account(
     roster = store.load()
     account = store.resolve(roster, target)
     runs.ensure_free(account)
-    label = printable(f"account {account.number} ({account.email})")
+    label = printable(_("account {number} ({email})", number=account.number, email=account.email))
     if not yes:
-        _ask(f"Remove {label} and its saved login? [y/N]", confirm, hint="pass --yes to remove without asking")
+        _ask(_("Remove {label} and its saved login? [y/N]", label=label), confirm, hint=_("pass --yes to remove without asking"))
     if _is_live_login(roster, account):
         _ask(
-            f"Account {account.number} ({printable(account.email)}) is the login kiro-cli is using right now; this slot may be its only saved copy. Remove it anyway? [y/N]",
+            _("Account {number} ({email}) is the login kiro-cli is using right now; this slot may be its only "
+              "saved copy. Remove it anyway? [y/N]", number=account.number, email=printable(account.email)),
             confirm_active,
-            hint="the account is logged in to kiro-cli now; confirm explicitly (--yes does not cover the live login)",
+            hint=_("the account is logged in to kiro-cli now; confirm explicitly (--yes does not cover the live login)"),
         )
     with FileLock(paths.lock_file()):
         current = store.load()
         if current.accounts.get(account.number) != account:
-            raise ConfigError(f"{label} changed while waiting; nothing was removed, run remove again")
+            raise ConfigError(_("{label} changed while waiting; nothing was removed, run remove again", label=label))
         runs.ensure_free(account)
         store.save(_without(current, account.number))
         store.delete_slot(account.id)
@@ -320,7 +329,7 @@ def _clean_leftovers(account: Account, label: str) -> None:
         except (KswapError, OSError) as exc:
             problems.append(printable(str(exc)))
     if problems:
-        raise StoreError(f"{label} was removed, but cleaning up after it failed: {'; '.join(problems)}")
+        raise StoreError(_("{label} was removed, but cleaning up after it failed: {items}", label=label, items='; '.join(problems)))
 
 
 def _without(roster: Roster, number: int) -> Roster:
@@ -378,11 +387,11 @@ def set_threshold(store: Store, target: str, value: float | str | None) -> Accou
 def _slot_number(roster: Roster, value: int | str) -> int:
     text = str(value).strip()
     if not (text.isascii() and text.isdigit()) or len(text) > len(str(MAX_SLOT)):
-        raise ValidationError(f"{value!r} is not a slot number")
+        raise ValidationError(_("{value!r} is not a slot number", value=value))
     number = int(text)
     cap = min(MAX_SLOT, max(SLOT_CAP, *roster.accounts))
     if not 1 <= number <= cap:
-        raise ValidationError(f"slot must be between 1 and {cap}")
+        raise ValidationError(_("slot must be between 1 and {cap}", cap=cap))
     return number
 
 
@@ -408,7 +417,7 @@ def swap_accounts(store: Store, first: str, second: str) -> Roster:
     def edit(roster: Roster) -> Roster:
         a, b = store.resolve(roster, first), store.resolve(roster, second)
         if a.number == b.number:
-            raise ValidationError("swap needs two different accounts")
+            raise ValidationError(_("swap needs two different accounts"))
         return _swap_numbers(roster, a.number, b.number)
 
     return _edit_roster(store, edit)

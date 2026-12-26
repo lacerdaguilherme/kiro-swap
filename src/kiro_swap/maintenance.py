@@ -14,19 +14,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import paths, runs
+from . import kirocli, paths, runs
 from .exceptions import ConfigError, ValidationError
 from .locking import FileLock
 from .store import Store
+from .i18n import _
 
 PACKAGE = "kiro-swap"
 PROBE_TIMEOUT = 30
 
 # Everything kswap writes under its data root, oldest-to-newest risk first: the roster goes
 # before the slots it names, the backups last. `profiles` holds a copy of the login of every account that
-# `kswap run` used. `.lock` stays: another kswap may hold it.
+# `kswap run` used; `ide` holds the roster, slots, unclaimed logins and backups of the Kiro IDE accounts
+# (the IDE's own login files in ~/.aws/sso/cache are never touched). `.lock` stays: another kswap may hold it.
 PURGE_TARGETS: tuple[str, ...] = (
-    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "cache", "scratch", "settings.json", "backups",
+    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "cache", "scratch", "settings.json", "backups", "ide", "encryption.json",
 )
 
 
@@ -60,15 +62,22 @@ def _refuse_if_it_holds_the_kiro_database(targets: list[Path]) -> None:
     db = paths.kiro_db().resolve()
     for target in targets:
         if target.is_dir() and not target.is_symlink() and db.is_relative_to(target.resolve()):
-            raise ValidationError(f"refusing to purge: the kiro-cli database {db} is inside {target}")
+            raise ValidationError(_("refusing to purge: the kiro-cli database {db} is inside {target}", db=db, target=target))
+
+
+def _refuse_a_root_of_another_user(root: Path) -> None:
+    """KSWAP_HOME may point at a shared or foreign folder: purge deletes only what the current user owns the folder of."""
+    if root.exists() and root.stat().st_uid != os.getuid():
+        raise ValidationError(_("refusing to purge: {root} is not owned by you (KSWAP_HOME points at another user's folder); "
+                                "nothing was removed", root=root))
 
 
 def _refuse_if_a_run_is_in_progress() -> None:
     """A run's profile is in use and its lock file must outlive it: purge waits for the run to end."""
     pids = runs.runs_in_progress()
     if pids:
-        who = ", ".join(f"PID {pid}" if pid else "PID unknown" for pid in pids)
-        raise ValidationError(f"refusing to purge: a `kswap run` is in progress ({who}); nothing was removed. Wait for it to end")
+        who = ", ".join(_("PID {pid}", pid=pid) if pid else _("PID unknown") for pid in pids)
+        raise ValidationError(_("refusing to purge: a `kswap run` is in progress ({who}); nothing was removed. Wait for it to end", who=who))
 
 
 def _remove(target: Path) -> None:
@@ -87,7 +96,8 @@ def purge_all(
 ) -> PurgeSummary:
     """Delete kswap's own data. Without `yes`, `confirm(message)` must say True; with neither, ValidationError."""
     if not yes and confirm is None:
-        raise ValidationError("purge needs a confirmation: pass --yes when there is no terminal to ask on")
+        raise ValidationError(_("purge needs a confirmation: pass --yes when there is no terminal to ask on"))
+    _refuse_a_root_of_another_user(store.root)
     targets = _present(store.root)
     if not targets:
         return PurgeSummary(())
@@ -96,8 +106,8 @@ def purge_all(
     if not yes:
         names = ", ".join(t.name for t in targets)
         message = (
-            f"Remove kswap's data under {store.root}: {names}. "
-            f"The kiro-cli login ({paths.kiro_db()}) is not touched. Continue? [y/N]"
+            _("Remove kswap's data under {root}: {names}. The kiro-cli login ({kiro_db}) is not touched. "
+              "Continue? [y/N]", root=store.root, names=names, kiro_db=paths.kiro_db())
         )
         if not confirm(message):
             return PurgeSummary((), declined=True)
@@ -114,7 +124,8 @@ def purge_all(
             else:
                 removed.append(target.name)
     if failed:
-        raise ValidationError(f"purge was partial; removed: {', '.join(removed) or 'nothing'}; could not remove: {', '.join(failed)}")
+        raise ValidationError(_("purge was partial; removed: {removed}; could not remove: {failed}",
+                                removed=", ".join(removed) or _("nothing"), failed=", ".join(failed)))
     return PurgeSummary(tuple(removed))
 
 
@@ -156,10 +167,11 @@ def upgrade_command(env: Mapping[str, str], runner: Runner = subprocess.run) -> 
 
 def run_upgrade(env: Mapping[str, str], runner: Runner = subprocess.run) -> int:
     """Run the upgrade command and return its exit code; ConfigError when kiro-swap came from neither tool."""
+    env = {k: v for k, v in env.items() if k not in kirocli.SECRET_ENV}  # neither `tool list` nor the upgrade gets it
     command = upgrade_command(env, runner)
     if command is None:
         raise ConfigError(
-            f"cannot tell how {PACKAGE} was installed (it is not in `uv tool list` or `pipx list`); "
-            f"upgrade it the way you installed it, for example `uv tool upgrade {PACKAGE}` or `pipx upgrade {PACKAGE}`"
+            _("cannot tell how {package} was installed (it is not in `uv tool list` or `pipx list`); upgrade "
+              "it the way you installed it, for example `uv tool upgrade {package}` or `pipx upgrade {package}`", package=PACKAGE)
         )
-    return runner(command, env=dict(env)).returncode
+    return runner(command, env=env).returncode

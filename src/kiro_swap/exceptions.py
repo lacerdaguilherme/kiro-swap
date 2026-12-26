@@ -59,3 +59,23 @@ class KiroCliRunning(KswapError):
 
 class AccountBusy(KswapError):
     """A `kswap run` is in progress for the account, so it cannot be switched to or removed now."""
+
+
+class TerminalUnavailable(KswapError):
+    """`tui` or `watch` needs a terminal that curses can drive, and this one cannot be."""
+
+
+class EncryptionError(KswapError):
+    """Encryption at rest: a file cannot be sealed or opened."""
+
+
+class EncryptionUnavailable(EncryptionError):
+    """The optional `cryptography` package (extra `kiro-swap[encryption]`) is not installed."""
+
+
+class EncryptionKeyMissing(EncryptionError):
+    """Encryption is on but no passphrase is available (KSWAP_PASSPHRASE or the desktop keyring)."""
+
+
+class WrongPassphrase(EncryptionError):
+    """The passphrase does not open the data key (or the sealed data is damaged)."""

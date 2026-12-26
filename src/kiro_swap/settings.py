@@ -18,6 +18,7 @@ from typing import Any, Mapping
 from . import paths
 from .exceptions import ConfigError
 from .fsutil import atomic_write_text, ensure_dir
+from .i18n import _
 
 SCHEMA_VERSION = 1
 _INT_RE = re.compile(r"-?[0-9]+")
@@ -36,20 +37,23 @@ class Key:
 
     def describe(self) -> str:
         if self.kind == "int":
-            return f"an integer from {self.lo} to {self.hi}"
-        return "one of " + ", ".join(self.choices)
+            return _("an integer from {lo} to {hi}", lo=self.lo, hi=self.hi)
+        return _("one of {choices}", choices=", ".join(self.choices))
 
 
 # Only keys something reads. autoswitch.threshold: autoswitch.resolve_threshold (percent of credit used, the
 # default of accounts without their own `threshold`). usage.cacheSeconds: cli._ttl;
 # strategy.default: cli._strategy. backups.keep starts at 5 because kirodb never prunes below
-# that many backups; the switch path does not read it yet (Ruling in the TK-011 fix delivery:
-# the coordinator wires switch_to(backups_keep=...) after the merge).
+# that many backups; ui.language (auto, en or pt_BR) is read by cli.main before anything is printed; backups.mode ("full": the whole database, "accounts": only the account rows) and
+# backups.maxAgeDays (0: never expire) are read with backups.keep by `backup_options`.
 KEYS: Mapping[str, Key] = {
     "usage.cacheSeconds": Key("int", 300, lo=0, hi=86400),
     "strategy.default": Key("choice", "rotate", choices=("rotate", "best", "next-available")),
     "backups.keep": Key("int", 5, lo=5, hi=100),
+    "backups.mode": Key("choice", "full", choices=("full", "accounts")),
+    "backups.maxAgeDays": Key("int", 0, lo=0, hi=3650),
     "autoswitch.threshold": Key("int", 99, lo=40, hi=99),
+    "ui.language": Key("choice", "auto", choices=("auto", "en", "pt_BR")),
 }
 
 
@@ -83,8 +87,10 @@ def _spec(key: str) -> Key:
     spec = KEYS.get(key)
     if spec is None:
         near = difflib.get_close_matches(key, KEYS, n=1)
-        hint = f" (did you mean {near[0]!r}?)" if near else ""
-        raise ConfigError(f"unknown setting {key!r}{hint}; known: {', '.join(KEYS)}")
+        known = ", ".join(KEYS)
+        if near:
+            raise ConfigError(_("unknown setting {key!r} (did you mean {near!r}?); known: {known}", key=key, near=near[0], known=known))
+        raise ConfigError(_("unknown setting {key!r}; known: {known}", key=key, known=known))
     return spec
 
 
@@ -93,10 +99,15 @@ def _check(key: str, value: Any) -> Any:
     spec = _spec(key)
     if spec.kind == "int":
         if isinstance(value, bool) or not isinstance(value, int) or not spec.lo <= value <= spec.hi:
-            raise ConfigError(f"{key}: must be {spec.describe()}")
+            raise ConfigError(_("{key}: must be {describe}", key=key, describe=spec.describe()))
     elif value not in spec.choices:
-        raise ConfigError(f"{key}: must be {spec.describe()}")
+        raise ConfigError(_("{key}: must be {describe}", key=key, describe=spec.describe()))
     return value
+
+
+def checked(key: str, value: Any) -> Any:
+    """`value` (already typed, e.g. from a JSON file) when it fits `key`; ConfigError otherwise."""
+    return _check(key, value)
 
 
 def _parse(key: str, raw: str) -> Any:
@@ -118,18 +129,18 @@ def load(path: Path | None = None) -> Settings:
     except FileNotFoundError:
         return Settings()
     except OSError as exc:
-        raise ConfigError(f"cannot read {path}: {exc}") from exc
+        raise ConfigError(_("cannot read {path}: {exc}", path=path, exc=exc)) from exc
     except UnicodeDecodeError as exc:
-        raise ConfigError(f"{path} is not valid UTF-8 text (is it corrupted?)") from exc
+        raise ConfigError(_("{path} is not valid UTF-8 text (is it corrupted?)", path=path)) from exc
     try:
         raw = json.loads(text)
     except ValueError as exc:
-        raise ConfigError(f"{path} is not valid JSON: {exc}") from exc
+        raise ConfigError(_("{path} is not valid JSON: {exc}", path=path, exc=exc)) from exc
     if not isinstance(raw, dict) or raw.get("schemaVersion") != SCHEMA_VERSION or isinstance(raw.get("schemaVersion"), bool):
-        raise ConfigError(f"{path}: expected an object with schemaVersion {SCHEMA_VERSION}")
+        raise ConfigError(_("{path}: expected an object with schemaVersion {schema_version}", path=path, schema_version=SCHEMA_VERSION))
     stored = raw.get("settings")
     if not isinstance(stored, dict):
-        raise ConfigError(f"{path}: 'settings' must be an object")
+        raise ConfigError(_("{path}: 'settings' must be an object", path=path))
     known = {k: _check(k, v) for k, v in stored.items() if k in KEYS}
     return Settings(values=known, unknown={k: v for k, v in stored.items() if k not in KEYS})
 
@@ -141,7 +152,7 @@ def _save(path: Path, current: Settings) -> None:
         # settings.json may be a symlink into a dotfiles repo: the only file kswap writes through one.
         atomic_write_text(path, json.dumps(body, indent=2, ensure_ascii=False) + "\n", follow_symlink=True)
     except OSError as exc:
-        raise ConfigError(f"cannot write {path}: {exc}") from exc
+        raise ConfigError(_("cannot write {path}: {exc}", path=path, exc=exc)) from exc
 
 
 def _item(current: Settings, key: str) -> Item:
@@ -178,6 +189,13 @@ def unset(path: Path | None, key: str) -> Item:
     updated = Settings(values={k: v for k, v in current.values.items() if k != key}, unknown=current.unknown)
     _save(path, updated)
     return _item(updated, key)
+
+
+def backup_options() -> dict[str, Any]:
+    """The backup settings as the keyword arguments `switch_to` and `swap_account_rows` take."""
+    current = load()
+    return {"backups_keep": current.value("backups.keep"), "backups_mode": current.value("backups.mode"),
+            "backups_max_age_days": current.value("backups.maxAgeDays")}
 
 
 def to_json(path: Path | None = None, key: str | None = None) -> dict[str, Any]:

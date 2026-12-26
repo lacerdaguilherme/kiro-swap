@@ -18,8 +18,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from .exceptions import AmbiguousAccount, ConfigError, StoreError, ValidationError
+from . import vault
+from .crypt import Cipher
+from .exceptions import AmbiguousAccount, ConfigError, EncryptionError, KswapError, StoreError, ValidationError
 from .fsutil import atomic_write_json, ensure_dir, read_json
+from .locking import FileLock
 from .models import (
     Account,
     AccountRows,
@@ -27,12 +30,15 @@ from .models import (
     normalize_priority,
     normalize_threshold,
 )
+from .i18n import _
 
 SCHEMA_VERSION = 1
 UNCLAIMED_CAP = 5
 SEQUENCE_NAME = "sequence.json"
 CREDENTIALS_DIR = "credentials"
 UNCLAIMED_DIR = "unclaimed"
+PENDING_DIR = "pending"
+LOCK_NAME = ".lock"
 
 _ID_RE = re.compile(r"[0-9a-f]{8}")
 _DIGITS_RE = re.compile(r"[0-9]+")
@@ -103,42 +109,42 @@ def _account_to_json(acct: Account) -> dict[str, Any]:
 
 def _text_field(entry: dict, key: str, *, nullable: bool, where: str) -> str | None:
     if key not in entry:
-        raise StoreError(f"{where}: missing field {key!r}")
+        raise StoreError(_("{where}: missing field {key!r}", where=where, key=key))
     value = entry[key]
     if value is None and nullable:
         return None
     if not isinstance(value, str):
-        raise StoreError(f"{where}: field {key!r} must be text")
+        raise StoreError(_("{where}: field {key!r} must be text", where=where, key=key))
     return value
 
 
 def _account_from_json(number: int, entry: Any) -> Account:
-    where = f"{SEQUENCE_NAME} account {number}"
+    where = _("{sequence_name} account {number}", sequence_name=SEQUENCE_NAME, number=number)
     if not isinstance(entry, dict):
-        raise StoreError(f"{where}: must be an object")
+        raise StoreError(_("{where}: must be an object", where=where))
     values: dict[str, Any] = {"number": number}
     for key, attr in _REQUIRED_TEXT:
         values[attr] = _text_field(entry, key, nullable=False, where=where)
     for key, attr in _NULLABLE_TEXT:
         values[attr] = _text_field(entry, key, nullable=True, where=where)
     if not _ID_RE.fullmatch(values["id"]):
-        raise StoreError(f"{where}: id must be 8 lowercase hex characters")
+        raise StoreError(_("{where}: id must be 8 lowercase hex characters", where=where))
     try:
         if "alias" in entry:
             if not isinstance(entry["alias"], str):
-                raise ValidationError("alias must be text")
+                raise ValidationError(_("alias must be text"))
             values["alias"] = normalize_alias(entry["alias"])
         if "priority" in entry:
             if isinstance(entry["priority"], str):  # normalize_priority reads digit text; a roster holds a number
-                raise ValidationError("priority must be a whole number")
+                raise ValidationError(_("priority must be a whole number"))
             values["priority"] = normalize_priority(entry["priority"])
         if "threshold" in entry:
             values["threshold"] = normalize_threshold(entry["threshold"])
     except ValidationError as exc:
-        raise StoreError(f"{where}: invalid alias, priority or threshold: {exc}") from exc
+        raise StoreError(_("{where}: invalid alias, priority or threshold: {exc}", where=where, exc=exc)) from exc
     if "disabled" in entry:
         if not isinstance(entry["disabled"], bool):
-            raise StoreError(f"{where}: field 'disabled' must be true or false")
+            raise StoreError(_("{where}: field 'disabled' must be true or false", where=where))
         values["disabled"] = entry["disabled"]
     return Account(**values)
 
@@ -147,15 +153,17 @@ def _check_structure(roster: Roster) -> None:
     """sequence, accounts and active must agree; slot ids must be unique."""
     keys = list(roster.accounts)
     if len(set(roster.sequence)) != len(roster.sequence) or set(roster.sequence) != set(keys):
-        raise StoreError(f"{SEQUENCE_NAME}: sequence {list(roster.sequence)} does not match the accounts {sorted(keys)}")
+        raise StoreError(_("{sequence_name}: sequence {sequence} does not match the accounts {keys}",
+                           sequence_name=SEQUENCE_NAME, sequence=list(roster.sequence), keys=sorted(keys)))
     if roster.active is not None and roster.active not in roster.accounts:
-        raise StoreError(f"{SEQUENCE_NAME}: activeAccountNumber {roster.active} is not an account")
+        raise StoreError(_("{sequence_name}: activeAccountNumber {active} is not an account", sequence_name=SEQUENCE_NAME, active=roster.active))
     for number, acct in roster.accounts.items():
         if acct.number != number:
-            raise StoreError(f"{SEQUENCE_NAME}: account stored as {number} says it is number {acct.number}")
+            raise StoreError(_("{sequence_name}: account stored as {stored} says it is number {actual}",
+                               sequence_name=SEQUENCE_NAME, stored=number, actual=acct.number))
     ids = [a.id for a in roster.accounts.values()]
     if len(set(ids)) != len(ids):
-        raise StoreError(f"{SEQUENCE_NAME}: two accounts share one slot id")
+        raise StoreError(_("{sequence_name}: two accounts share one slot id", sequence_name=SEQUENCE_NAME))
 
 
 def _check_aliases(roster: Roster) -> None:
@@ -165,32 +173,33 @@ def _check_aliases(roster: Roster) -> None:
         if alias is None:
             continue
         if alias in seen:
-            raise ConfigError(f"alias {alias!r} is used by accounts {seen[alias]} and {number}")
+            raise ConfigError(_("alias {alias!r} is used by accounts {seen} and {number}", alias=alias, seen=seen[alias], number=number))
         seen[alias] = number
 
 
 def _roster_from_json(raw: Any) -> Roster:
     if not isinstance(raw, dict):
-        raise StoreError(f"{SEQUENCE_NAME}: must be a JSON object")
+        raise StoreError(_("{sequence_name}: must be a JSON object", sequence_name=SEQUENCE_NAME))
     version = raw.get("schemaVersion")
     if not _is_int(version) or version != SCHEMA_VERSION:
-        raise StoreError(f"{SEQUENCE_NAME}: unsupported schemaVersion {version!r} (this kswap reads {SCHEMA_VERSION})")
+        raise StoreError(_("{sequence_name}: unsupported schemaVersion {version!r} (this kswap reads {schema_version})",
+                           sequence_name=SEQUENCE_NAME, version=version, schema_version=SCHEMA_VERSION))
     entries, sequence, active = raw.get("accounts"), raw.get("sequence"), raw.get("activeAccountNumber")
     if not isinstance(entries, dict) or not isinstance(sequence, list) or not all(_is_int(n) for n in sequence):
-        raise StoreError(f"{SEQUENCE_NAME}: 'accounts' must be an object and 'sequence' a list of numbers")
+        raise StoreError(_("{sequence_name}: 'accounts' must be an object and 'sequence' a list of numbers", sequence_name=SEQUENCE_NAME))
     if active is not None and not _is_int(active):
-        raise StoreError(f"{SEQUENCE_NAME}: activeAccountNumber must be a number or null")
+        raise StoreError(_("{sequence_name}: activeAccountNumber must be a number or null", sequence_name=SEQUENCE_NAME))
     accounts: dict[int, Account] = {}
     for key, entry in entries.items():
         if not _DIGITS_RE.fullmatch(key) or str(int(key)) != key:
-            raise StoreError(f"{SEQUENCE_NAME}: account key {key!r} is not a plain number")
+            raise StoreError(_("{sequence_name}: account key {key!r} is not a plain number", sequence_name=SEQUENCE_NAME, key=key))
         accounts[int(key)] = _account_from_json(int(key), entry)
     roster = Roster(active=active, sequence=tuple(sequence), accounts=accounts)
     _check_structure(roster)
     try:
         _check_aliases(roster)
     except ConfigError as exc:
-        raise StoreError(f"{SEQUENCE_NAME}: {exc}") from exc
+        raise StoreError(_("{sequence_name}: {exc}", sequence_name=SEQUENCE_NAME, exc=exc)) from exc
     return roster
 
 
@@ -209,17 +218,17 @@ def _roster_to_json(roster: Roster) -> dict[str, Any]:
 
 def _rows_from_json(raw: Any, where: str) -> AccountRows:
     if not isinstance(raw, dict):
-        raise StoreError(f"{where}: must be a JSON object")
+        raise StoreError(_("{where}: must be a JSON object", where=where))
     version = raw.get("schemaVersion")
     if not _is_int(version) or version != SCHEMA_VERSION:
-        raise StoreError(f"{where}: unsupported schemaVersion {version!r}")
+        raise StoreError(_("{where}: unsupported schemaVersion {version!r}", where=where, version=version))
     rows = raw.get("rows")
     if not isinstance(rows, dict):
-        raise StoreError(f"{where}: 'rows' is missing")
+        raise StoreError(_("{where}: 'rows' is missing", where=where))
     for group in ("auth_kv", "state"):
         part = rows.get(group, {})
         if not isinstance(part, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in part.items()):
-            raise StoreError(f"{where}: rows.{group} must map text to text")
+            raise StoreError(_("{where}: rows.{group} must map text to text", where=where, group=group))
     return AccountRows.from_dict(rows)
 
 
@@ -227,16 +236,17 @@ def _rows_to_json(rows: AccountRows) -> dict[str, Any]:
     return {"schemaVersion": SCHEMA_VERSION, "savedAt": _now(micro=True), "rows": rows.to_dict()}
 
 
-def _load_json(path: Path) -> Any:
-    """Parsed JSON of a kswap file; unreadable, not UTF-8 text or not JSON is StoreError (never a bare ValueError)."""
+def _load_json(path: Path, root: Path) -> Any:
+    """Parsed JSON of a kswap file (opened when sealed, `root` holds the key state); unreadable, not UTF-8 text
+    or not JSON is StoreError (never a bare ValueError); a missing or wrong passphrase is an EncryptionError."""
     try:
-        return read_json(path)
+        return vault.read_json(path, root)
     except FileNotFoundError:
         raise
     except UnicodeDecodeError:
-        raise StoreError(f"cannot read {path}: it is not UTF-8 text") from None
+        raise StoreError(_("cannot read {path}: it is not UTF-8 text", path=path)) from None
     except (OSError, ValueError, ValidationError) as exc:
-        raise StoreError(f"cannot read {path}: {exc}") from exc
+        raise StoreError(_("cannot read {path}: {exc}", path=path, exc=exc)) from exc
 
 
 class Store:
@@ -251,7 +261,7 @@ class Store:
 
     def _slot_path(self, slot_id: str, *, folder: str = CREDENTIALS_DIR) -> Path:
         if not isinstance(slot_id, str) or not _ID_RE.fullmatch(slot_id):
-            raise StoreError("slot id must be 8 lowercase hex characters")
+            raise StoreError(_("slot id must be 8 lowercase hex characters"))
         return self.root / folder / f"{slot_id}.json"
 
     # roster
@@ -259,7 +269,7 @@ class Store:
     def load(self) -> Roster:
         """The roster; an absent file is an empty roster, anything unreadable is StoreError."""
         try:
-            raw = _load_json(self.sequence_path)
+            raw = _load_json(self.sequence_path, self.root)
         except FileNotFoundError:
             return Roster()
         return _roster_from_json(raw)
@@ -277,11 +287,11 @@ class Store:
     def set_alias(self, roster: Roster, number: int, alias: str | None) -> Roster:
         """A new roster with `alias` on account `number` (None clears it); alias is unique."""
         if number not in roster.accounts:
-            raise ConfigError(f"no account number {number}")
+            raise ConfigError(_("no account number {number}", number=number))
         new_alias = None if alias is None else normalize_alias(alias)
         for other in roster.accounts.values():
             if new_alias is not None and other.number != number and other.alias == new_alias:
-                raise ConfigError(f"alias {new_alias!r} is already used by account {other.number}")
+                raise ConfigError(_("alias {new_alias!r} is already used by account {number}", new_alias=new_alias, number=other.number))
         accounts = {**roster.accounts, number: replace(roster.accounts[number], alias=new_alias)}
         return replace(roster, accounts=accounts)
 
@@ -293,7 +303,8 @@ class Store:
         if _DIGITS_RE.fullmatch(target):
             acct = roster.accounts.get(int(target)) if len(target) <= MAX_TARGET_DIGITS else None
             if acct is None:
-                raise ConfigError(f"no account number {target[:MAX_TARGET_DIGITS]}{'...' if len(target) > MAX_TARGET_DIGITS else ''}")
+                shown = target[:MAX_TARGET_DIGITS] + ("..." if len(target) > MAX_TARGET_DIGITS else "")
+                raise ConfigError(_("no account number {target}", target=shown))
             return acct
         accounts = [roster.accounts[n] for n in roster.sequence]
         for acct in accounts:
@@ -302,9 +313,9 @@ class Store:
         matches = [a for a in accounts if a.email.lower() == target.lower()]
         if len(matches) > 1:
             numbers = ", ".join(str(a.number) for a in matches)
-            raise AmbiguousAccount(f"{target!r} matches accounts {numbers}; use the number or an alias")
+            raise AmbiguousAccount(_("{target!r} matches accounts {numbers}; use the number or an alias", target=target, numbers=numbers))
         if not matches:
-            raise ConfigError(f"no account matches {target!r}")
+            raise ConfigError(_("no account matches {target!r}", target=target))
         return matches[0]
 
     def slot_by_fingerprint(self, roster: Roster, fingerprint: str | None) -> Account | None:
@@ -322,28 +333,99 @@ class Store:
             if not (path.exists() or path.is_symlink()):
                 return candidate
 
-    def read_slot(self, account: Account) -> AccountRows:
+    def _slot_rows(self, account: Account) -> AccountRows:
         path = self._slot_path(account.id)
         try:
-            raw = _load_json(path)
+            raw = _load_json(path, self.root)
         except FileNotFoundError:
-            raise StoreError(f"slot file {path.name} of account {account.number} is missing") from None
-        rows = _rows_from_json(raw, path.name)
+            raise StoreError(_("slot file {name} of account {number} is missing", name=path.name, number=account.number)) from None
+        return _rows_from_json(raw, path.name)
+
+    def read_slot(self, account: Account) -> AccountRows:
+        rows = self._slot_rows(account)
         if account.fingerprint is not None and rows.fingerprint != account.fingerprint:
             raise StoreError(
-                f"slot file {path.name} of account {account.number} does not match the fingerprint in {SEQUENCE_NAME} "
-                f"(a `kswap add` or `kswap login` was interrupted); repair it with `kswap add` or "
-                f"`kswap login {account.number}` while logged in to that account"
+                _("slot file {id}.json of account {number} does not match the fingerprint in {sequence_name} (a "
+                  "`kswap add` or `kswap login` was interrupted); repair it with `kswap add` or `kswap login "
+                  "{number}` while logged in to that account", id=account.id, number=account.number, sequence_name=SEQUENCE_NAME)
             )
         return rows
+
+    def cipher(self) -> Cipher | None:
+        """The cipher that seals the logins this store keeps; None while encryption is off (`kswap encryption`)."""
+        return vault.cipher_for(self.root)
 
     def write_slot(self, account_id: str, rows: AccountRows) -> None:
         path = self._slot_path(account_id)
         ensure_dir(path.parent)
-        atomic_write_json(path, _rows_to_json(rows))
+        vault.write_json(path, _rows_to_json(rows), self.root)
 
     def delete_slot(self, account_id: str) -> None:
         self._slot_path(account_id).unlink(missing_ok=True)
+
+    # a slot written ahead of the roster (a login whose fingerprint changed), made good by the next command
+
+    def _pending_path(self, account_id: str) -> Path:
+        return self._slot_path(account_id, folder=PENDING_DIR)
+
+    def mark_pending(self, account_id: str, fingerprint: str | None) -> None:
+        """Before a slot gets a new fingerprint that the roster does not hold yet: note what the roster must say
+        once the slot is written. `repair_pending` finishes the job if the process dies in between."""
+        path = self._pending_path(account_id)
+        ensure_dir(path.parent)
+        atomic_write_json(path, {"schemaVersion": SCHEMA_VERSION, "fingerprint": fingerprint})
+
+    def clear_pending(self, account_id: str) -> None:
+        self._pending_path(account_id).unlink(missing_ok=True)
+
+    def repair_pending(self) -> list[int]:
+        """The numbers of the accounts whose roster entry was brought in line with a slot that a killed kswap had
+        written ahead of it. Takes kswap's lock; does nothing (and takes no lock) when nothing is pending."""
+        folder = self.root / PENDING_DIR
+        if not folder.is_dir() or not any(folder.glob("*.json")):
+            return []
+        with FileLock(self.root / LOCK_NAME):
+            return [n for path in sorted(folder.glob("*.json")) if (n := self._repair_one(path)) is not None]
+
+    def _repair_one(self, path: Path) -> int | None:
+        """One pending note, under the lock: fix the roster if the slot is the one that moved ahead.
+
+        The note is dropped only when the case is settled: it is junk, its account is gone or already current,
+        or the slot never moved. When this run could not tell (no passphrase for a sealed slot, an I/O error, a
+        roster that does not load) the note stays for the next command."""
+        try:
+            note = read_json(path)
+        except ValidationError:
+            return self._drop_note(path)  # not JSON: junk
+        except OSError:
+            return None
+        wanted = note.get("fingerprint") if isinstance(note, dict) else None
+        try:
+            roster = self.load()
+        except (KswapError, OSError):
+            return None
+        account = next((a for a in roster.accounts.values() if a.id == path.stem), None)
+        if account is None or not isinstance(wanted, str) or account.fingerprint == wanted:
+            return self._drop_note(path)
+        try:
+            rows = self._slot_rows(account)
+        except (EncryptionError, OSError):
+            return None
+        except (KswapError, ValueError):
+            return self._drop_note(path)  # the slot is missing or damaged: retrying will not change that
+        if rows.fingerprint != wanted or rows.token_type is None:
+            return self._drop_note(path)  # the slot never moved
+        try:
+            self.save(replace(roster, accounts={**roster.accounts, account.number: replace(account, fingerprint=wanted, token_type=rows.token_type)}))
+        except (KswapError, OSError):
+            return None
+        path.unlink(missing_ok=True)
+        return account.number
+
+    @staticmethod
+    def _drop_note(path: Path) -> None:
+        path.unlink(missing_ok=True)
+        return None
 
     # unclaimed live logins (DD-5)
 
@@ -356,37 +438,53 @@ class Store:
             if not (path.exists() or path.is_symlink()):
                 break
         ensure_dir(path.parent)
-        atomic_write_json(path, _rows_to_json(rows))
+        self._unclaimed_entries()  # raises before anything is written when the sealed files cannot be told apart from lost ones
+        vault.write_json(path, _rows_to_json(rows), self.root)
         return UnclaimedStash(uid, self._prune_unclaimed())
 
     def stash_unclaimed(self, rows: AccountRows) -> str:
         """`stash_unclaimed_report(rows).id`; use the report when the caller must warn about a pruned login."""
         return self.stash_unclaimed_report(rows).id
 
-    def _unclaimed_entries(self) -> list[tuple[str, Path, Any]]:
-        """(savedAt, path, parsed) oldest first; an unreadable file counts as oldest."""
+    def _unclaimed_entries(self) -> list[tuple[str, Path, Any, bool]]:
+        """(savedAt, path, parsed, locked) oldest first. A damaged plain file counts as oldest; a sealed file the key does
+        not open is `locked` (kept by pruning). A sealed file with `encryption.json` gone is an error, not a lock."""
         folder = self.root / UNCLAIMED_DIR
         found = []
-        for path in folder.glob("*.json") if folder.is_dir() else []:
+        paths = list(folder.glob("*.json")) if folder.is_dir() else []
+        if paths:
+            self.cipher()  # no passphrase or a wrong one is an error of its own, not a folder of unreadable files
+        for path in paths:
+            locked = False
             try:
-                raw = read_json(path)
+                raw = vault.read_json(path, self.root)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
+            except EncryptionError:
+                if vault.read_state(self.root) is None:
+                    raise  # "restore encryption.json": nothing may be pruned or listed as unreadable meanwhile
+                raw, saved, locked = None, "", True
             except (OSError, ValueError, ValidationError):
                 raw, saved = None, ""
-            found.append((saved if isinstance(saved, str) else "", path, raw))
+            found.append((saved if isinstance(saved, str) else "", path, raw, locked))
         return sorted(found, key=lambda e: (e[0], e[1].name))
 
     def _prune_unclaimed(self) -> tuple[str, ...]:
+        """Delete the oldest beyond UNCLAIMED_CAP. Locked files (sealed, not opened by the key) are neither counted nor deleted."""
         pruned = []
-        for _, path, _ in self._unclaimed_entries()[:-UNCLAIMED_CAP]:
+        for _stamp, path, _raw, _locked in [e for e in self._unclaimed_entries() if not e[3]][:-UNCLAIMED_CAP]:
             path.unlink(missing_ok=True)
             pruned.append(path.stem)
         return tuple(pruned)
 
+    def unclaimed_count(self) -> int:
+        """How many unclaimed logins there are: counted by file, so it works without the passphrase."""
+        folder = self.root / UNCLAIMED_DIR
+        return sum(1 for _entry in folder.glob("*.json")) if folder.is_dir() else 0
+
     def list_unclaimed(self) -> list[dict[str, Any]]:
         """Metadata only (id, savedAt, fingerprint, token types, expiry, key names): no values."""
         out = []
-        for saved, path, raw in self._unclaimed_entries():
+        for saved, path, raw, _locked in self._unclaimed_entries():
             item: dict[str, Any] = {"id": path.stem, "savedAt": saved or None}
             try:
                 rows = _rows_from_json(raw, path.name)
@@ -401,7 +499,7 @@ class Store:
         try:
             path = self._slot_path(uid, folder=UNCLAIMED_DIR)
         except StoreError:
-            raise ConfigError(f"no unclaimed login {uid!r}") from None
+            raise ConfigError(_("no unclaimed login {uid!r}", uid=uid)) from None
         if not path.is_file():
-            raise ConfigError(f"no unclaimed login {uid!r}")
+            raise ConfigError(_("no unclaimed login {uid!r}", uid=uid))
         path.unlink()

@@ -21,8 +21,10 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .exceptions import LockTimeout
 from .fsutil import atomic_write_json, ensure_dir
 from .kirocli import strip_ansi
+from .locking import FileLock
 from .models import (
     SEMANTICS_UNKNOWN,
     SEMANTICS_USED,
@@ -38,6 +40,8 @@ _PLAN_RE = re.compile(r"\|\s*(KIRO[ \w+]*?)\s*$")
 _CREDITS_RE = re.compile(rf"Credits\s*\(\s*{_NUM}\s+of\s+{_NUM}\s+covered in plan\s*\)\s*,\s*{_NUM}\s*%")
 _OVERAGES_RE = re.compile(r"Overages:\s*(\w+)")
 _HEADER_RE = re.compile(r"^\s*Estimated Usage\b.*$", re.MULTILINE)
+
+LOCK_TIMEOUT_SECONDS = 5.0  # a writer waits this long for another one; the cache is disposable, so it then gives up
 
 _FIELD_NAMES = {f.name for f in fields(Usage)}
 _NUMBER_FIELDS = ("used", "limit", "percent")
@@ -74,13 +78,23 @@ def parse_usage_text(text: str, now: str | None = None) -> Usage:
     )
 
 
+def _portable_iso(text: str) -> str:
+    """`text` in the shape every supported Python's fromisoformat reads: `+00:00` for a `Z`, six fraction digits.
+
+    3.10 reads neither a `Z` nor nanoseconds (kiro-cli writes both); 3.12 does not read a lowercase `z`."""
+    text = text.strip()
+    if text[-1:] in ("z", "Z"):
+        text = text[:-1] + "+00:00"
+    return re.sub(r"\.(\d+)", lambda found: "." + found.group(1)[:6].ljust(6, "0"), text, count=1)
+
+
 def parse_timestamp(value: str | None) -> datetime | None:
     """ISO 8601 text to an aware datetime (naive is read as UTC); None when unreadable."""
-    if not value:
+    if not value or not isinstance(value, str):  # not text: an edited or corrupt cache entry
         return None
     try:
-        parsed = datetime.fromisoformat(value)
-    except (TypeError, ValueError):  # not text: an edited or corrupt cache entry
+        parsed = datetime.fromisoformat(_portable_iso(value))
+    except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
@@ -132,7 +146,7 @@ def with_freshness(usage: Usage, ttl_seconds: float, now: datetime) -> Usage:
     return usage if is_fresh(usage, ttl_seconds, now) else replace(usage, status=USAGE_STALE)
 
 
-def _from_dict(raw: Any) -> Usage | None:
+def reading_from_dict(raw: Any) -> Usage | None:
     """A cache entry as Usage, or None when any field has the wrong type (the cache is disposable)."""
     if not isinstance(raw, dict):
         return None
@@ -153,8 +167,9 @@ def _from_dict(raw: Any) -> Usage | None:
 class UsageCache:
     """Readings by account fingerprint (never by slot number) in one 0600 JSON file.
 
-    The cache is disposable: an unreadable file reads as empty and is replaced on the next put.
-    ponytail: last writer wins, no lock; add one if two kswap processes refresh at once.
+    The cache is disposable: an unreadable file reads as empty and is replaced on the next put. A put is a
+    read-modify-write, so it runs under its own lock file (`usage.json.lock`, not kswap's main lock: a
+    switch holds that one while it reads credits); a writer that cannot get it in time gives up quietly.
     """
 
     def __init__(self, path: Path) -> None:
@@ -168,11 +183,18 @@ class UsageCache:
         return data if isinstance(data, dict) else {}
 
     def get(self, fingerprint: str) -> Usage | None:
-        return _from_dict(self._load().get(fingerprint))
+        return reading_from_dict(self._load().get(fingerprint))
 
     def put(self, fingerprint: str, usage: Usage) -> None:
+        try:
+            with FileLock(self.path.with_name(self.path.name + ".lock"), timeout=LOCK_TIMEOUT_SECONDS):
+                self._put(fingerprint, usage)
+        except LockTimeout:
+            pass
+
+    def _put(self, fingerprint: str, usage: Usage) -> None:
         data = self._load()
-        previous = _from_dict(data.get(fingerprint))
+        previous = reading_from_dict(data.get(fingerprint))
         if previous is not None and _keeps_previous(previous, usage):
             return
         data[fingerprint] = asdict(usage)

@@ -6,9 +6,11 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
+import pytest
 from helpers_switch import account_for, make_world, rows_for
 
 from kiro_swap import cli, kirodb, transfer
+from kiro_swap.exceptions import ValidationError
 from kiro_swap.models import AccountRows
 from kiro_swap.store import UNCLAIMED_CAP
 
@@ -25,10 +27,21 @@ def _forced_import_world(tmp_path, monkeypatch, tags):
     return w, out
 
 
+def test_transfer_forced_import_beyond_the_cap_is_refused_without_the_prune_flag(tmp_path, monkeypatch):
+    w, out = _forced_import_world(tmp_path, monkeypatch, tuple("abcdefg"))
+    slots_before = {a.id: w.store.read_slot(a) for a in w.store.load().accounts.values()}
+
+    with pytest.raises(ValidationError, match=r"delete 2 older unclaimed.*--prune-unclaimed"):
+        transfer.import_accounts(w.store, out, force=True)
+
+    assert w.store.list_unclaimed() == []  # nothing stashed, nothing deleted
+    assert {a.id: w.store.read_slot(a) for a in w.store.load().accounts.values()} == slots_before
+
+
 def test_transfer_forced_import_beyond_the_cap_reports_the_pruned_ids(tmp_path, monkeypatch):
     w, out = _forced_import_world(tmp_path, monkeypatch, tuple("abcdefg"))
 
-    summary = transfer.import_accounts(w.store, out, force=True)
+    summary = transfer.import_accounts(w.store, out, force=True, prune_unclaimed=True)
 
     on_disk = {row["id"] for row in w.store.list_unclaimed()}
     assert len(summary.updated) == 7 and len(summary.pruned) == 2
@@ -50,7 +63,7 @@ def test_transfer_forced_import_of_older_unclaimed_logins_names_the_ones_it_evic
         w.store.stash_unclaimed(rows_for("x", expires_at=f"2029-0{n + 1}-01T00:00:00Z"))
     oldest = [row["id"] for row in w.store.list_unclaimed()][:2]
 
-    summary = transfer.import_accounts(w.store, out, force=True)
+    summary = transfer.import_accounts(w.store, out, force=True, prune_unclaimed=True)
 
     assert list(summary.pruned) == oldest
 
@@ -59,7 +72,10 @@ def test_cli_import_force_warns_on_stderr_about_each_dropped_login(tmp_path, mon
     w, out = _forced_import_world(tmp_path, monkeypatch, tuple("abcdefg"))
     monkeypatch.setenv("KSWAP_HOME", str(w.root))
 
-    assert cli.main(["import", str(out), "--force"]) == 0
+    assert cli.main(["import", str(out), "--force"]) == 1
+    assert "--prune-unclaimed" in capsys.readouterr().err
+
+    assert cli.main(["import", str(out), "--force", "--prune-unclaimed"]) == 0
 
     err = capsys.readouterr().err
     assert err.count("was dropped") == 2 and "kept under `kswap unclaimed`" in err
@@ -108,3 +124,11 @@ def test_transfer_export_still_takes_the_fresher_live_login_of_an_idc_account(tm
     transfer.export_accounts(w.store, out, account="1", kiro_db=w.db)
 
     assert "2031-06-01" in out.read_text()
+
+
+def test_prune_flag_without_force_is_refused_by_the_command_line(tmp_path, monkeypatch, capsys):
+    w, out = _forced_import_world(tmp_path, monkeypatch, ("a", "b"))
+    monkeypatch.setenv("KSWAP_HOME", str(w.root))
+
+    assert cli.main(["import", str(out), "--prune-unclaimed"]) == 2
+    assert "--prune-unclaimed" in capsys.readouterr().err

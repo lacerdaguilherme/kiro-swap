@@ -85,7 +85,11 @@ class StatusResult:
 def _short_error(exc: BaseException) -> str:
     """One short line for a database error: first line, `~` for the home directory, capped."""
     line = (str(exc).splitlines() or [type(exc).__name__])[0]
-    return line.replace(str(Path.home()), "~")[:_ERROR_MAX]
+    try:
+        line = line.replace(str(Path.home()), "~")
+    except (RuntimeError, KeyError):  # no home folder to hide
+        pass
+    return line[:_ERROR_MAX]
 
 
 def read_live(store: Store, roster: Roster, db: Path | None = None) -> LiveLogin:
@@ -93,7 +97,7 @@ def read_live(store: Store, roster: Roster, db: Path | None = None) -> LiveLogin
 
     A login with no fingerprint (no OIDC registration) falls back to the roster's active account,
     but only if that account has no fingerprint either; that owner is then `unverified` (kiro-cli
-    may hold another social or external-idp login than the one the roster last recorded, [A MEDIR]:
+    may hold another social or external-idp login than the one the roster last recorded, [to be measured]:
     only tested with IdC). An unreadable database means no login.
     """
     try:

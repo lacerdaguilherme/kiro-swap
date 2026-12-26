@@ -1,6 +1,6 @@
 """Data shared by every module: account rows, accounts, usage, and field rules.
 
-The key names and shapes were observed on kiro-cli 3.13.0. Values are never interpreted here except the two documented
+The key names and shapes were observed on kiro-cli 3.13.0 and, for the keys, 3.14.0 (nothing here depends on a version). Values are never interpreted here except the two documented
 below (the OIDC client_id for the fingerprint, and the token's expires_at).
 """
 
@@ -14,6 +14,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .exceptions import MixedTokenTypes, ValidationError
+from .i18n import _
 
 # --- the closed set of rows that belong to an account (DD-12) -----------------
 
@@ -72,7 +73,7 @@ class AccountRows:
         """The single token type, None if there is no token; mixed types raise."""
         types = self.token_types()
         if len(types) > 1:
-            raise MixedTokenTypes(f"more than one token type in the database: {', '.join(types)}")
+            raise MixedTokenTypes(_("more than one token type in the database: {items}", items=', '.join(types)))
         return types[0] if types else None
 
     @property
@@ -185,13 +186,13 @@ def normalize_alias(value: str) -> str:
     """Lower-case, non-empty, [a-z0-9_.-], not purely numeric, not starting with '-'."""
     alias = value.strip().lower()
     if not alias:
-        raise ValidationError("alias must not be empty")
+        raise ValidationError(_("alias must not be empty"))
     if not _ALIAS_RE.fullmatch(alias):
-        raise ValidationError("alias may only contain letters, digits, '.', '_' and '-'")
+        raise ValidationError(_("alias may only contain letters, digits, '.', '_' and '-'"))
     if alias.isdigit():
-        raise ValidationError("alias must not be purely numeric (it would look like a slot)")
+        raise ValidationError(_("alias must not be purely numeric (it would look like a slot)"))
     if alias.startswith("-"):
-        raise ValidationError("alias must not start with '-'")
+        raise ValidationError(_("alias must not start with '-'"))
     return alias
 
 
@@ -207,9 +208,9 @@ def normalize_priority(value: int | float | str) -> int:
     elif isinstance(value, (int, float)) and not isinstance(value, bool) and (isinstance(value, int) or value.is_integer()):
         tier = value
     else:
-        raise ValidationError(f"priority must be an integer 0-{PRIORITY_MAX}")
+        raise ValidationError(_("priority must be an integer 0-{priority_max}", priority_max=PRIORITY_MAX))
     if not 0 <= tier <= PRIORITY_MAX:
-        raise ValidationError(f"priority must be between 0 and {PRIORITY_MAX}")
+        raise ValidationError(_("priority must be between 0 and {priority_max}", priority_max=PRIORITY_MAX))
     return int(tier)
 
 
@@ -220,7 +221,8 @@ def normalize_threshold(value: int | float | str) -> float:
     elif isinstance(value, (int, float)) and not isinstance(value, bool) and -1e6 < value < 1e6:
         pct = float(value)  # the bounds also drop inf, nan and ints too big for a float
     else:
-        raise ValidationError("threshold must be a number")
+        raise ValidationError(_("threshold must be a number"))
     if not THRESHOLD_MIN <= pct <= THRESHOLD_MAX:
-        raise ValidationError(f"threshold must be between {THRESHOLD_MIN:g} and {THRESHOLD_MAX:g}")
+        raise ValidationError(_("threshold must be between {threshold_min:g} and {threshold_max:g}",
+                                threshold_min=THRESHOLD_MIN, threshold_max=THRESHOLD_MAX))
     return pct

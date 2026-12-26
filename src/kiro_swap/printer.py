@@ -9,17 +9,20 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Mapping, TextIO
 
+from .i18n import _
 from .listing import SLOT_MISMATCH, AccountView, ListResult, StatusResult
 from .models import USAGE_STALE, USAGE_UNAVAILABLE, Usage
 from .textsafe import printable
 from .usage import age_seconds
 
-_HEADERS = ("", "#", "Account", "Plan", "Credits", "%", "Resets", "Notes")
 _ALIGN = "<><<><<<"  # per column: < left, > right
 _RESET = "\x1b[0m"
 _BOLD_GREEN, _RED, _DIM = "\x1b[1;32m", "\x1b[31m", "\x1b[2m"
 _EMPTY = "-"
-_NO_ACCOUNTS = "No accounts are managed yet."
+
+
+def _headers() -> tuple[str, ...]:
+    return ("", "#", _("Account"), _("Plan"), _("Credits"), "%", _("Resets"), _("Notes"))
 
 
 def use_color(stream: TextIO, env: Mapping[str, str]) -> bool:
@@ -41,42 +44,42 @@ def _number(value: float | None) -> str:
     return _EMPTY if value is None else f"{value:g}"
 
 
-def _credits(usage: Usage) -> str:
+def credits_text(usage: Usage) -> str:
     return _EMPTY if usage.used is None else f"{_number(usage.used)} / {_number(usage.limit)}"
 
 
-def _percent(usage: Usage) -> str:
+def percent_text(usage: Usage) -> str:
     return _EMPTY if usage.percent is None else f"{usage.percent:.0f}%"
 
 
-def _notes(view: AccountView, now: datetime) -> str:
+def notes_text(view: AccountView, now: datetime) -> str:
     usage, notes = view.usage, []
     if view.account.disabled:
-        notes.append("disabled")
+        notes.append(_("disabled"))
     if view.slot_problem:
         notes.append(view.slot_problem)
     if view.unverified:
-        notes.append("unverified")
+        notes.append(_("unverified"))
     if usage.exhausted:
-        notes.append("exhausted")
+        notes.append(_("exhausted"))
     if usage.status == USAGE_STALE:
-        notes.append(f"stale {_age(age_seconds(usage, now))}")
+        notes.append(_("stale {age}", age=_age(age_seconds(usage, now))))
     elif usage.status == USAGE_UNAVAILABLE:
-        notes.append("unavailable")
+        notes.append(_("unavailable"))
     elif usage.used is None:
-        notes.append("no reading")
+        notes.append(_("no reading"))
     return ", ".join(notes)
 
 
-def _label(view: AccountView) -> str:
+def account_label(view: AccountView) -> str:
     acct = view.account
     return printable(f"{acct.email} ({acct.alias})" if acct.alias else acct.email)
 
 
 def _row(view: AccountView, now: datetime) -> list[str]:
     usage = view.usage
-    return ["*" if view.active else "", str(view.account.number), _label(view), printable(usage.plan or _EMPTY),
-            _credits(usage), _percent(usage), printable(usage.resets_on or _EMPTY), _notes(view, now)]
+    return ["*" if view.active else "", str(view.account.number), account_label(view), printable(usage.plan or _EMPTY),
+            credits_text(usage), percent_text(usage), printable(usage.resets_on or _EMPTY), notes_text(view, now)]
 
 
 def _paint(line: str, view: AccountView) -> str:
@@ -88,13 +91,13 @@ def _paint(line: str, view: AccountView) -> str:
 
 
 def _slot_warning(view: AccountView) -> str:
-    n = view.account.number
-    return (f"Warning: account {n} ({printable(view.account.email)}): {SLOT_MISMATCH}: its saved login is missing or is not "
-            f"this account's; run `kswap login {n}` (or `kswap add` while it is the live login) to repair it")
+    return _("Warning: account {number} ({email}): {problem}: its saved login is missing or is not this account's; run "
+             "`kswap login {number}` (or `kswap add` while it is the live login) to repair it",
+             number=view.account.number, email=printable(view.account.email), problem=SLOT_MISMATCH)
 
 
 def _warnings(db_error: str | None, views: tuple[AccountView, ...]) -> list[str]:
-    lines = [f"Warning: kiro-cli database: {printable(db_error)}"] if db_error else []
+    lines = [_("Warning: kiro-cli database: {error}", error=printable(db_error))] if db_error else []
     return lines + [_slot_warning(v) for v in views if v.slot_problem]
 
 
@@ -102,32 +105,35 @@ def format_list(result: ListResult, *, color: bool = False, now: datetime | None
     """The account table (marker, slot, account, plan, credits, percent, reset date, notes), then warnings."""
     warnings = _warnings(result.db_error, result.accounts)
     if not result.accounts:
-        return "\n".join([_NO_ACCOUNTS, *warnings])
+        return "\n".join([_("No accounts are managed yet."), *warnings])
     now = now or datetime.now(timezone.utc)
     rows = [_row(v, now) for v in result.accounts]
-    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(_HEADERS)]
+    headers = _headers()
+    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
 
     def line(cells: list[str]) -> str:
         return "  ".join(f"{c:{a}{w}}" for c, a, w in zip(cells, _ALIGN, widths)).rstrip()
 
     body = [_paint(line(r), v) if color else line(r) for r, v in zip(rows, result.accounts)]
-    return "\n".join([line(list(_HEADERS)), *body, *warnings])
+    return "\n".join([line(list(headers)), *body, *warnings])
 
 
 def _status_account(result: StatusResult, now: datetime) -> list[str]:
     view = result.active
     acct, usage = view.account, view.usage
-    lines = [f"Active: {acct.number} {_label(view)}" + (" (disabled)" if acct.disabled else "")]
+    shown = {"number": acct.number, "label": account_label(view)}
+    lines = [_("Active: {number} {label} (disabled)", **shown) if acct.disabled else _("Active: {number} {label}", **shown)]
     if view.slot_problem:
         lines.append(_slot_warning(view))
     if view.unverified:
-        lines.append("Warning: unverified: this login has no fingerprint, so it is assumed to be the roster's active account")
+        lines.append(_("Warning: unverified: this login has no fingerprint, so it is assumed to be the roster's active account"))
     if result.plan:
-        lines.append(f"Plan: {printable(result.plan)}")
+        lines.append(_("Plan: {plan}", plan=printable(result.plan)))
     if usage.used is not None:
-        lines.append(f"Credits: {_credits(usage)} ({_percent(usage)}), resets {printable(usage.resets_on or _EMPTY)}")
+        lines.append(_("Credits: {credits} ({percent}), resets {resets}", credits=credits_text(usage), percent=percent_text(usage),
+                         resets=printable(usage.resets_on or _EMPTY)))
     else:
-        lines.append(f"Credits: {_notes(view, now)}")
+        lines.append(_("Credits: {notes}", notes=notes_text(view, now)))
     return lines
 
 
@@ -137,19 +143,21 @@ def format_status(result: StatusResult, *, color: bool = False, now: datetime | 
     if result.active is not None:
         lines = _status_account(result, now)
     elif result.unmanaged:
-        lines = ["Active login is not managed by kswap (not managed)"]
+        lines = [_("Active login is not managed by kswap (not managed)")]
     else:
-        lines = ["Not logged in"]
+        lines = [_("Not logged in")]
     if result.email:
-        lines.append(f"kiro-cli whoami: {printable(result.email)}")
-    lines.append(f"Managed accounts: {result.total_accounts}")
-    version = printable(result.kiro_cli_version or "unknown")
-    running = f"running (pids {', '.join(map(str, result.running_pids))})" if result.running_pids else "not running"
-    lines.append(f"kiro-cli: {version}, {running}")
+        lines.append(_("kiro-cli whoami: {email}", email=printable(result.email)))
+    lines.append(_("Managed accounts: {count}", count=result.total_accounts))
+    version = printable(result.kiro_cli_version or _("unknown"))
+    if result.running_pids:
+        lines.append(_("kiro-cli: {version}, running (pids {pids})", version=version, pids=", ".join(map(str, result.running_pids))))
+    else:
+        lines.append(_("kiro-cli: {version}, not running", version=version))
     if result.db_is_symlink:
-        lines.append("Database: symlink (switching is refused)")
+        lines.append(_("Database: symlink (switching is refused)"))
     if result.db_error:
-        lines.append(f"Database: {printable(result.db_error)}")
+        lines.append(_("Database: {error}", error=printable(result.db_error)))
     text = "\n".join(lines)
     if color and result.active is not None:
         return text.replace(lines[0], f"{_BOLD_GREEN}{lines[0]}{_RESET}", 1)

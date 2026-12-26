@@ -14,12 +14,13 @@ import json
 from .models import REGISTRATION_KEY, TOKEN_KEYS, Account, AccountRows
 from .store import Roster
 from .usage import parse_timestamp
+from .i18n import N_, _
 
 START_URL_KEY = "auth.idc.start-url"
 REGION_KEY = "auth.idc.region"
 PROFILE_KEY = "api.codewhisperer.profile"
 
-WRITEBACK_OLDER = "the live token is older than the one in the slot (it expires earlier)"
+WRITEBACK_OLDER = N_("the live token is older than the one in the slot (it expires earlier)")  # a msgid: callers compare with _(WRITEBACK_OLDER)
 
 LoginIdentity = tuple[str | None, str | None, str | None, str | None, str | None]
 
@@ -98,13 +99,13 @@ def writeback_problem(live: AccountRows, slot: AccountRows) -> str | None:
     """DD-5: why the live login must not overwrite the owner's slot, or None when it may."""
     live_type = live.token_type
     if live_type == "odic" and REGISTRATION_KEY not in live.auth_kv:
-        return "the live key set is incomplete (the device registration is missing)"
+        return _("the live key set is incomplete (the device registration is missing)")
     if live_type != slot.token_type:
-        return f"the token type differs (live {live_type}, slot {slot.token_type})"
+        return _("the token type differs (live {live_type}, slot {token_type})", live_type=live_type, token_type=slot.token_type)
     live_expiry = parse_timestamp(live.expires_at)
     if live_expiry is None:
-        return "the live token has no readable expires_at"
+        return _("the live token has no readable expires_at")
     slot_expiry = parse_timestamp(slot.expires_at)
     if slot_expiry is not None and live_expiry < slot_expiry:
-        return WRITEBACK_OLDER
+        return _(WRITEBACK_OLDER)
     return None

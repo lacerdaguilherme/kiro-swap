@@ -13,308 +13,24 @@ import argparse
 import os
 import sys
 import traceback
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import settings, switcher, transfer
-from .exceptions import ConfigError, KswapError, ValidationError
+from . import completion, encryption, i18n, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
+from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, ide_verb, parse, validate
+from .exceptions import ConfigError, KswapError, TerminalUnavailable, ValidationError
 from .locking import FileLock
+from .idestore import IdeStore
 from .store import UNCLAIMED_CAP, Store
 from .textsafe import printable
 from .usage import UsageCache
+from .i18n import _
 
-PROG = "kswap"
 ENV_ALLOW_ROOT = "KSWAP_ALLOW_ROOT"
 CONTAINER_MARKERS = ("/.dockerenv", "/run/.containerenv")
 DEFAULT_PRIORITY = 0  # what `priority --unset` goes back to (Account.priority's default)
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
-
-
-class UsageError(Exception):
-    """Invalid command line: exit 2, a short message and nothing touched."""
-
-
-# --- legacy spellings and commands outside this version -----------------------------------------------
-
-# legacy flag -> (subcommand, operand: 0 none, 1 required, "?" optional)
-LEGACY_FLAGS: dict[str, tuple[str, int | str]] = {
-    "--list": ("list", 0), "--status": ("status", 0), "--switch": ("switch", 0), "--switch-to": ("switch", 1),
-    "--add-account": ("add", 0), "--login": ("login", "?"), "--remove-account": ("remove", 1),
-    "--disable-account": ("disable", 1), "--enable-account": ("enable", 1), "--export": ("export", 1),
-    "--import": ("import", 1), "--purge": ("purge", 0), "--upgrade": ("upgrade", 0),
-    "--tui": ("tui", 0), "--watch": ("watch", 0), "--menubar": ("menubar", 0),
-    "--add-token": ("add-token", "?"), "--import-usage": ("import-usage", 1),
-}
-SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
-GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
-NOT_IMPLEMENTED = frozenset({
-    "tokens", "desktop", "menubar", "import-usage", "add-token", "rc",
-    "remote-control", "tui", "watch",
-})
-NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
-FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
-ROOT_EXEMPT = frozenset({"help", "upgrade"})
-
-
-def _takes_value(token: str) -> bool:
-    return not token.startswith("-") or token == "-"
-
-
-def translate(argv: Sequence[str]) -> list[str]:
-    """Legacy spellings and aliases to the canonical `COMMAND [operand] [options]` form."""
-    lead = 0
-    while lead < len(argv) and argv[lead] in GLOBAL_LEADING_FLAGS:
-        lead += 1
-    head, rest = list(argv[:lead]), list(argv[lead:])
-    if not rest:
-        return list(argv)
-    flag, equals, glued = rest[0].partition("=")  # argparse also accepts `--switch-to=2`
-    if equals and LEGACY_FLAGS.get(flag, (None, 0))[1]:
-        return [LEGACY_FLAGS[flag][0], glued, *rest[1:], *head]
-    if rest[0] not in LEGACY_FLAGS:
-        return [*head, SUBCOMMAND_ALIASES.get(rest[0], rest[0]), *rest[1:]]
-    command, operand = LEGACY_FLAGS[rest[0]]
-    tail = rest[1:]
-    taken: list[str] = []
-    if operand and tail and _takes_value(tail[0]):
-        taken, tail = [tail[0]], tail[1:]
-    elif operand == 1:
-        raise UsageError(f"{rest[0]} requires a value")
-    return [command, *taken, *tail, *head]
-
-
-# --- the parser ---------------------------------------------------------------------------------------
-
-
-class _Parser(argparse.ArgumentParser):
-    def error(self, message: str):
-        raise UsageError(message)
-
-
-_HELP_COMMANDS = """\
-commands:
-  list (ls)                  accounts, credits and which one is active
-  status                     the live login, its account and kiro-cli facts
-  switch [ACCOUNT]           switch the login (no account: rotate, or --strategy)
-  add                        save the live kiro-cli login as an account
-  login [ACCOUNT]            log in through kiro-cli without touching the live login
-  remove (rm) ACCOUNT        delete an account and its saved login
-  disable | enable ACCOUNT   take an account out of, or back into, the rotation
-  alias [ACCOUNT] [NAME]     show, list or set an alias (--unset clears it)
-  priority [ACCOUNT] [TIER]  show, list or set a priority (--unset resets it)
-  threshold [ACCOUNT] [PCT]  show, list or set the credit % used that makes `auto` leave the account
-                             (40-99.9; --unset clears it; default: config autoswitch.threshold)
-  auto [--once]              leave the active account when its credit passes the limit (threshold)
-                             [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]
-                             [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
-  run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);
-                             without ACCOUNT, the one mapped to this directory
-  map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
-  unmap [PATH]               drop the mapping of a directory (default: this one)
-  swap A B                   exchange the numbers of two accounts
-  move ACCOUNT SLOT          give an account another number
-  config [list|get KEY|set KEY VALUE|unset KEY|path]
-  export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;
-                             import reads a file only; --force overwrites, keeping a copy in unclaimed)
-  unclaimed [--purge ID]     logins no account owned when they were replaced
-  purge                      remove everything kswap stores (the kiro-cli login stays)
-  upgrade (update)           upgrade kiro-swap with the tool that installed it
-  help                       this text
-
-ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 130 Ctrl-C.
-"""
-
-_BOOLEANS = (
-    "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run",
-)
-_VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
-           "--interval", "--cooldown", "--threshold")
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog=PROG, usage=f"{PROG} [--debug] COMMAND [ARGS] [OPTIONS]", epilog=_HELP_COMMANDS,
-                     formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False, allow_abbrev=False)
-    parser.add_argument("command", nargs="?", help=argparse.SUPPRESS)
-    parser.add_argument("operands", nargs="*", help=argparse.SUPPRESS)
-    parser.add_argument("-h", "--help", action="store_true", help="show this help")
-    parser.add_argument("--version", action="store_true", help="print the version")
-    for flag in _BOOLEANS:
-        parser.add_argument(flag, action="store_true", help=_FLAG_HELP.get(flag, "see the commands below"))
-    for flag in _VALUES:
-        parser.add_argument(flag, help=_FLAG_HELP.get(flag, "see the commands below"))
-    parser.add_argument("--strategy", choices=("best", "next-available"), help="switch, auto: pick by credits instead of rotating")
-    parser.add_argument("--slot", type=int, metavar="N", help="add: the number to store the account under")
-    parser.add_argument("--purge", dest="purge_id", metavar="ID", help="unclaimed: delete one login")
-    parser.add_argument("--model", help=argparse.SUPPRESS)  # --model, --sso and --browser are accepted only to say
-    parser.add_argument("--sso", action="store_true", help=argparse.SUPPRESS)  # they are not available here
-    parser.add_argument("--browser", action="store_true", help=argparse.SUPPRESS)
-    return parser
-
-
-_FLAG_HELP = {
-    "--json": "list, status, switch, config list/get: JSON on stdout; auto: one JSON object per line",
-    "--debug": "traceback on stderr when a command fails",
-    "--refresh": "list: ask kiro-cli for the active account's credits now",
-    "--usable-first": "list: accounts with credits left first",
-    "--force": "switch ACCOUNT: skip the write-back of the live login; import: overwrite existing slots",
-    "--require-idle": "switch: refuse while a kiro-cli runs",
-    "--yes": "answer yes to the [y/N] question of add, remove and purge",
-    "--force-active": "remove: also remove the account kiro-cli is logged in to",
-    "--print-secrets": "export: allow writing credentials to stdout",
-    "--unset": "alias, priority, threshold: clear the value",
-    "--alias": "add, login: alias for the account",
-    "--account": "export: only this account",
-    "--identity-provider": "login: IAM Identity Center start URL",
-    "--region": "login: IAM Identity Center region",
-    "--license": "login: kiro license (free or pro)",
-    "--social": "login: google or github",
-    "--use-device-flow": "login: device code instead of the browser",
-    "--once": "auto: check once and exit (0 switched, 1 error, 2 nothing to do, 3 blocked)",
-    "--dry-run": "auto: say what would be switched, change nothing",
-    "--interval": "auto: seconds between checks (default 60)",
-    "--cooldown": "auto: seconds to wait after a switch before another (default 300)",
-    "--threshold": "auto: percent of credit used that triggers a switch (40-99.9; default per account, then config)",
-}
-
-
-def split_passthrough(argv: Sequence[str]) -> tuple[list[str], list[str]]:
-    """`kswap [--debug] run [ACCOUNT] -- ARGS`: what follows the first `--` is for kiro-cli, not for kswap."""
-    lead = 0
-    while lead < len(argv) and argv[lead] in GLOBAL_LEADING_FLAGS:
-        lead += 1
-    if lead < len(argv) and argv[lead] == "run" and "--" in argv[lead:]:
-        cut = list(argv).index("--", lead)
-        return list(argv[:cut]), list(argv[cut + 1:])
-    return list(argv), []
-
-
-def parse(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
-    """The parsed arguments and the translated argv; UsageError for anything unusable."""
-    own, passthrough = split_passthrough(argv)
-    translated = translate(own)
-    if translated and translated[0] in NOT_IMPLEMENTED:
-        raise UsageError(f"'{translated[0]}' is not implemented in this version")
-    args = build_parser().parse_intermixed_args(translated)
-    args.passthrough = tuple(passthrough)
-    return args, translated
-
-
-# --- cross-flag rules (cswap-spec 1.5) ------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Rule:
-    """`dest` may be set only where `applies(command, operands)` is true."""
-
-    dest: str
-    flag: str
-    where: str
-    applies: Callable[[str, list[str]], bool]
-
-
-def _only(*commands: str) -> Callable[[str, list[str]], bool]:
-    return lambda command, operands: command in commands
-
-
-def _config_verb(operands: list[str]) -> str:
-    return operands[0] if operands else "list"
-
-
-RULES: tuple[Rule, ...] = (
-    Rule("refresh", "--refresh", "'list'", _only("list")),
-    Rule("usable_first", "--usable-first", "'list'", _only("list")),
-    Rule("json", "--json", "list, status, switch, auto and config list/get",
-         lambda c, o: c in ("list", "status", "switch", "auto") or (c == "config" and _config_verb(o) in ("list", "get"))),
-    Rule("strategy", "--strategy", "'switch' without an account and 'auto'", lambda c, o: (c == "switch" and not o) or c == "auto"),
-    Rule("once", "--once", "'auto'", _only("auto")),
-    Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
-    Rule("interval", "--interval", "'auto'", _only("auto")),
-    Rule("cooldown", "--cooldown", "'auto'", _only("auto")),
-    Rule("threshold", "--threshold", "'auto'", _only("auto")),
-    Rule("force", "--force", "'import' and 'switch ACCOUNT'", lambda c, o: c == "import" or (c == "switch" and bool(o))),
-    Rule("require_idle", "--require-idle", "'switch'", _only("switch")),
-    Rule("yes", "--yes", "add, remove and purge", _only("add", "remove", "purge")),
-    Rule("force_active", "--force-active", "'remove'", _only("remove")),
-    Rule("slot", "--slot", "'add'", _only("add")),
-    Rule("alias", "--alias", "add and login", _only("add", "login")),
-    Rule("account", "--account", "'export'", _only("export")),
-    Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
-    Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
-    Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
-    Rule("identity_provider", "--identity-provider", "'login'", _only("login")),
-    Rule("region", "--region", "'login'", _only("login")),
-    Rule("license", "--license", "'login'", _only("login")),
-    Rule("social", "--social", "'login'", _only("login")),
-    Rule("use_device_flow", "--use-device-flow", "'login'", _only("login")),
-)
-
-# command -> (fewest operands, most operands, name of the first operand)
-OPERANDS: dict[str, tuple[int, int, str]] = {
-    "list": (0, 0, ""), "status": (0, 0, ""), "switch": (0, 1, "ACCOUNT"), "add": (0, 0, ""), "login": (0, 1, "ACCOUNT"),
-    "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
-    "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
-    "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
-    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
-    "run": (0, 1, "ACCOUNT"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
-}
-NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
-CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
-
-
-def _is_set(value: object) -> bool:
-    return value is not None and value is not False
-
-
-def _check_operands(command: str, operands: list[str]) -> None:
-    low, high, name = OPERANDS[command]
-    if len(operands) < low:
-        raise UsageError(f"'{command}' requires {low} argument{'s' if low != 1 else ''}")
-    if len(operands) > high:
-        raise UsageError(f"'{command}' takes at most {high} argument{'s' if high != 1 else ''}")
-    if command in NON_EMPTY and operands and operands[0] == "":
-        raise UsageError(f"'{command}' requires a non-empty {name}")
-
-
-def _check_config(operands: list[str]) -> None:
-    verb = _config_verb(operands)
-    if verb not in CONFIG_OPERANDS:
-        raise UsageError(f"unknown config action {verb!r}; use list, get, set, unset or path")
-    if len(operands[1:]) != CONFIG_OPERANDS[verb]:
-        raise UsageError(f"'config {verb}' takes {CONFIG_OPERANDS[verb]} argument(s) after the action")
-
-
-def _check_command_specifics(args: argparse.Namespace) -> None:
-    command, operands = args.command, args.operands
-    if command == "config":
-        _check_config(operands)
-    if command in ("alias", "priority", "threshold") and args.unset and len(operands) != 1:
-        raise UsageError(f"'{command} --unset' takes exactly one account")
-    if command == "unclaimed" and args.purge_id == "":
-        raise UsageError("'unclaimed --purge' requires a non-empty ID")
-    if command == "export" and operands[0] == "-" and not args.print_secrets:
-        raise UsageError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
-
-
-def validate(args: argparse.Namespace, translated: Sequence[str]) -> None:
-    """Raise UsageError for a command or modifier that does not fit (nothing has been touched yet)."""
-    for dest, flag in NOT_IMPLEMENTED_FLAGS:
-        if _is_set(getattr(args, dest)):
-            raise UsageError(f"{flag} is not implemented in this version")
-    command = args.command
-    if command in NOT_IMPLEMENTED:
-        raise UsageError(f"'{command}' is not implemented in this version")
-    if command not in OPERANDS:
-        raise UsageError(f"unknown command {command!r}; try '{PROG} help'")
-    if command in FIRST_ARGUMENT_ONLY and translated[0] != command:
-        raise UsageError(f"'{command}' must be the first argument (before any option)")
-    for rule in RULES:
-        if _is_set(getattr(args, rule.dest)) and not rule.applies(command, args.operands):
-            raise UsageError(f"{rule.flag} only applies to {rule.where}")
-    _check_operands(command, args.operands)
-    _check_command_specifics(args)
 
 
 # --- shared helpers of the handlers ---------------------------------------------------------------------------
@@ -325,7 +41,7 @@ def _out(text: str) -> None:
 
 
 def _warn(message: str) -> None:
-    print(f"warning: {printable(message, keep_newlines=True)}", file=sys.stderr)
+    print(_("warning: {message}", message=printable(message, keep_newlines=True)), file=sys.stderr)
 
 
 def _store() -> Store:
@@ -348,7 +64,7 @@ def _usage_cache() -> UsageCache:
 def _ask_user(prompt: str) -> bool:
     """A [y/N] question on stderr; end of input is a no."""
     print(printable(prompt, keep_newlines=True), end=" ", file=sys.stderr, flush=True)
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    return i18n.is_yes(sys.stdin.readline())
 
 
 def _confirm(yes: bool = False) -> Callable[[str], bool] | None:
@@ -368,7 +84,7 @@ def _color() -> bool:
 
 
 def _label(account) -> str:
-    return printable(f"account {account.number} ({account.email})")
+    return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
 
 # --- handlers -------------------------------------------------------------------------------------------------
@@ -379,7 +95,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
     result = listing.list_accounts(store, store.load(), cli, env, _usage_cache(), ttl_seconds=_ttl(),
                                    refresh=args.refresh, usable_first=args.usable_first)
     if result.unmanaged:
-        _warn("the live kiro-cli login is not managed by kswap; run `kswap add` to save it")
+        _warn(_("the live kiro-cli login is not managed by kswap; run `kswap add` to save it"))
     _json_or(args, lambda: json_output.list_to_json(result), lambda: printer.format_list(result, color=_color()))
     return EXIT_OK
 
@@ -408,7 +124,7 @@ def _cmd_switch(args: argparse.Namespace) -> int:
         usages = listing.collect_usage(store, roster, cli, env, _usage_cache(), ttl_seconds=ttl)
     result = switcher.switch_to(store, target=args.operands[0] if args.operands else None, force=args.force,
                                 strategy=strategy, require_idle=args.require_idle, ttl=ttl, usages=usages, cli=cli, env=env,
-                                backups_keep=int(settings.get(None, "backups.keep").value))
+                                **settings.backup_options())
     for message in result.warnings:
         _warn(message)
     _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
@@ -438,8 +154,7 @@ def _emit_outcome(args: argparse.Namespace) -> Callable[[autoswitch.Outcome], No
 def _cmd_auto(args: argparse.Namespace) -> int:
     opts = _auto_options(args)
     store, (cli, env) = _store(), _kiro()
-    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(),
-                             backups_keep=int(settings.get(None, "backups.keep").value))
+    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(), **settings.backup_options())
     emit = _emit_outcome(args)
     if not args.once:
         return autoswitch.run_loop(ctx, opts, emit)
@@ -448,17 +163,34 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _dashboard(args: argparse.Namespace, mode: str) -> int:
+    """`tui` and `watch`: the same services as `auto` and `switch`, a terminal on top."""
+    cli, env = _kiro()
+    options = _auto_options(args)
+    interval = options.interval if args.interval is not None else tuiapp.DEFAULT_INTERVAL
+    services = tuiapp.Services(_store(), cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(), settings.backup_options(), options)
+    return tuiscreen.launch(tuiapp.Dashboard(services), mode=mode, interval=interval, auto=args.with_auto)
+
+
+def _cmd_tui(args: argparse.Namespace) -> int:
+    return _dashboard(args, tuimodel.MODE_TUI)
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    return _dashboard(args, tuimodel.MODE_WATCH)
+
+
 def _roster_account(store: Store, target: str):
     roster = store.load()
     if not roster.accounts:
-        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+        raise ConfigError(_("No accounts are managed yet; run `kswap add` first"))
     return roster, store.resolve(roster, target)
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
     store = _store()
     if args.operands:
-        _, account = _roster_account(store, args.operands[0])
+        _roster, account = _roster_account(store, args.operands[0])
     else:
         account = _mapped_account(store, os.getcwd())
     result = runs.run_account(store, account, args.passthrough, cli=kirocli.locate_kiro_cli(), base_env=os.environ)
@@ -467,14 +199,31 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def _cmd_exec(args: argparse.Namespace) -> int:
+    cli, _env = _kiro()
+    ctx = retry.ExecContext(_store(), cli, os.environ, _usage_cache(), _ttl(), backups=settings.backup_options(),
+                            strategy=args.strategy or retry.DEFAULT_STRATEGY)
+    return retry.exec_with_retry(ctx, args.passthrough)
+
+
+def _cmd_completion(args: argparse.Namespace) -> int:
+    shell = args.operands[0]
+    if shell == completion.ACCOUNTS_VERB:  # what the scripts call while you press TAB: quiet, read-only
+        sys.stdout.write("".join(f"{word}\n" for word in completion.account_words(_store())))
+    else:
+        sys.stdout.write(completion.script(shell))
+    return EXIT_OK
+
+
 def _mapped_account(store: Store, directory: str):
     hit = pathmap.resolve(directory, pathmap.load())
     roster = store.load()
     account = pathmap.account_by_id(roster, hit[1]) if hit else None
     if hit is None:
-        raise ValidationError("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map ACCOUNT`")
+        raise ValidationError(_("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map "
+                                "ACCOUNT`"))
     if account is None:
-        raise ValidationError(f"{printable(hit[0])} is mapped to an account that was removed; run `kswap unmap` there")
+        raise ValidationError(_("{hit} is mapped to an account that was removed; run `kswap unmap` there", hit=printable(hit[0])))
     return account
 
 
@@ -485,27 +234,27 @@ def _cmd_map(args: argparse.Namespace) -> int:
         maps = pathmap.load()
         for directory, account_id in maps.items():
             account = pathmap.account_by_id(roster, account_id)
-            who = f"{account.number}  {account.email}" if account else "(removed account)"
+            who = f"{account.number}  {account.email}" if account else _("(removed account)")
             _out(printable(f"{directory}  ->  {who}"))
         if not maps:
-            _out("No directories are mapped.")
+            _out(_("No directories are mapped."))
         return EXIT_OK
-    _, account = _roster_account(store, args.operands[0])
+    _roster, account = _roster_account(store, args.operands[0])
     directory = pathmap.add(args.operands[1] if len(args.operands) > 1 else os.getcwd(), account)
-    _out(printable(f"Mapped {directory} to {_label(account)}"))
+    _out(printable(_("Mapped {directory} to {label}", directory=directory, label=_label(account))))
     return EXIT_OK
 
 
 def _cmd_unmap(args: argparse.Namespace) -> int:
     directory = pathmap.remove(args.operands[0] if args.operands else os.getcwd())
-    _out("This directory was not mapped." if directory is None else printable(f"Unmapped {directory}"))
+    _out(_("This directory was not mapped.") if directory is None else printable(_("Unmapped {directory}", directory=directory)))
     return EXIT_OK
 
 
 def _cmd_add(args: argparse.Namespace) -> int:
     cli, env = _kiro()
     account = accounts.add_account(_store(), cli, env, slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
-    _out(f"Saved {_label(account)}")
+    _out(_("Saved {label}", label=_label(account)))
     return EXIT_OK
 
 
@@ -520,29 +269,30 @@ def _cmd_login(args: argparse.Namespace) -> int:
     )
     for message in result.warnings:
         _warn(message)
-    _out(f"{'Added' if result.created else 'Updated'} {_label(result.account)}")
+    _out(_("Added {label}", label=_label(result.account)) if result.created else _("Updated {label}", label=_label(result.account)))
     return EXIT_OK
 
 
 def _needs_force_active(prompt: str) -> bool:
-    raise ValidationError(f"{prompt}\nThis is the login kiro-cli is using now; --yes does not cover it. Add --force-active to remove it anyway")
+    raise ValidationError(_("{prompt}\nThis is the login kiro-cli is using now; --yes does not cover it. Add --force-active "
+                            "to remove it anyway", prompt=prompt))
 
 
 def _cmd_remove(args: argparse.Namespace) -> int:
     confirm = _confirm()
     confirm_active = (lambda prompt: True) if args.force_active else (confirm or _needs_force_active)
     account = accounts.remove_account(_store(), args.operands[0], yes=args.yes, confirm=confirm, confirm_active=confirm_active)
-    _out(f"Removed {_label(account)}")
+    _out(_("Removed {label}", label=_label(account)))
     return EXIT_OK
 
 
 def _cmd_disable(args: argparse.Namespace) -> int:
-    _out(f"Disabled {_label(accounts.set_disabled(_store(), args.operands[0], True))}")
+    _out(_("Disabled {label}", label=_label(accounts.set_disabled(_store(), args.operands[0], True))))
     return EXIT_OK
 
 
 def _cmd_enable(args: argparse.Namespace) -> int:
-    _out(f"Enabled {_label(accounts.set_disabled(_store(), args.operands[0], False))}")
+    _out(_("Enabled {label}", label=_label(accounts.set_disabled(_store(), args.operands[0], False))))
     return EXIT_OK
 
 
@@ -560,7 +310,7 @@ def _per_account(args: argparse.Namespace, field: str, setter: Callable, reset) 
             _out(printable(f"{number}  {_field_text(getattr(account, field))}  {account.email}"))
         return EXIT_OK
     if args.unset:
-        _out(f"Reset {field} of {_label(setter(store, operands[0], reset))}")
+        _out(_("Reset {field} of {label}", field=field, label=_label(setter(store, operands[0], reset))))
     elif len(operands) == 1:
         _out(_field_text(getattr(store.resolve(roster, operands[0]), field)))
     else:
@@ -583,13 +333,13 @@ def _cmd_threshold(args: argparse.Namespace) -> int:
 
 def _cmd_swap(args: argparse.Namespace) -> int:
     accounts.swap_accounts(_store(), *args.operands)
-    _out(f"Swapped {args.operands[0]} and {args.operands[1]}")
+    _out(_("Swapped {first} and {second}", first=args.operands[0], second=args.operands[1]))
     return EXIT_OK
 
 
 def _cmd_move(args: argparse.Namespace) -> int:
     accounts.move_account(_store(), *args.operands)
-    _out(f"Moved {args.operands[0]} to slot {args.operands[1]}")
+    _out(_("Moved {account} to slot {slot}", account=args.operands[0], slot=args.operands[1]))
     return EXIT_OK
 
 
@@ -597,17 +347,23 @@ def _setting_text(item: settings.Item) -> str:
     return str(item.value).lower() if isinstance(item.value, bool) else str(item.value)
 
 
+def _setting_line(item: settings.Item) -> str:
+    if item.is_set:
+        return f"{item.key} = {_setting_text(item)}"
+    return _("{key} = {value}  (default)", key=item.key, value=_setting_text(item))
+
+
 def _config_list(args: argparse.Namespace) -> int:
     current = settings.load()
     for key in current.unknown:
-        _warn(f"unrecognized setting {key!r} in {settings.config_path()}")
+        _warn(_("unrecognized setting {key!r} in {config_path}", key=key, config_path=settings.config_path()))
     _json_or(args, lambda: settings.to_json(None),
-             lambda: "\n".join(f"{i.key} = {_setting_text(i)}{'' if i.is_set else '  (default)'}" for i in settings.list_settings()))
+             lambda: "\n".join(_setting_line(i) for i in settings.list_settings()))
     return EXIT_OK
 
 
 def _cmd_config(args: argparse.Namespace) -> int:
-    verb, rest = _config_verb(args.operands), args.operands[1:]
+    verb, rest = config_verb(args.operands), args.operands[1:]
     if verb == "list":
         return _config_list(args)
     if verb == "path":
@@ -623,23 +379,36 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
 def _cmd_export(args: argparse.Namespace) -> int:
     summary = transfer.export_accounts(_store(), args.operands[0], print_secrets=args.print_secrets, account=args.account,
-                                       kiro_db=paths.kiro_db())
+                                       kiro_db=paths.kiro_db(), full=args.full, cache=_usage_cache(), encrypt=args.encrypt)
     if summary.warning:
         _warn(summary.warning)
     if summary.path is not None:  # on stdout the export itself is the output
-        _out(f"Exported {summary.count} account(s) to {summary.path}")
+        shown = {"count": summary.count, "path": summary.path}
+        _out(_("Exported {count} account(s) to {path} (encrypted; import needs the same passphrase)", **shown) if summary.encrypted
+             else _("Exported {count} account(s) to {path}", **shown))
     return EXIT_OK
 
 
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
-        _warn("--force overwrites the slot of an account that already exists")
-    summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force)
+        _warn(_("--force overwrites the slot of an account that already exists"))
+    source = args.operands[0]
+    text = transfer.read_stdin(sys.stdin) if source == transfer.STDOUT else None
+    summary = transfer.import_accounts(_store(), None if text is not None else Path(source), force=args.force,
+                                       prune_unclaimed=args.prune_unclaimed, text=text, cache=_usage_cache(),
+                                       with_settings=args.with_settings)
     if summary.kept:
-        _warn(f"the login each replaced slot held is kept under `kswap unclaimed` ({', '.join(summary.kept)})")
+        _warn(_("the login each replaced slot held is kept under `kswap unclaimed` ({items})", items=', '.join(summary.kept)))
     for gone in summary.pruned:
-        _warn(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}")
-    _out(f"Imported: added {list(summary.added)}, updated {list(summary.updated)}, skipped {list(summary.skipped)}")
+        _warn(_("unclaimed login {gone} was dropped to keep {unclaimed_cap}", gone=gone, unclaimed_cap=UNCLAIMED_CAP))
+    _out(_("Imported: added {added}, updated {updated}, skipped {skipped}",
+           added=list(summary.added), updated=list(summary.updated), skipped=list(summary.skipped)))
+    for message in summary.warnings:
+        _warn(message)
+    if summary.not_applied:
+        _warn(_("the file's settings were not applied ({keys}); `--with-settings` applies them, except backups.*", keys=", ".join(summary.not_applied)))
+    if summary.settings or summary.readings:
+        _out(_("From a full export: settings {settings}, credit readings adopted {readings}", settings=list(summary.settings), readings=summary.readings))
     return EXIT_OK
 
 
@@ -647,11 +416,11 @@ def _cmd_unclaimed(args: argparse.Namespace) -> int:
     store = _store()
     if args.purge_id is not None:
         maintenance.unclaimed_purge(store, args.purge_id)
-        _out(printable(f"Removed unclaimed login {args.purge_id}"))
+        _out(printable(_("Removed unclaimed login {purge_id}", purge_id=args.purge_id)))
         return EXIT_OK
     rows = maintenance.unclaimed_list(store)
     if not rows:
-        _out("No unclaimed logins.")
+        _out(_("No unclaimed logins."))
     for row in rows:
         _out(printable(f"{row['id']}  {row.get('savedAt') or '-'}  {row.get('fingerprint') or '-'}  {','.join(row.get('tokenTypes', [])) or '-'}"))
     return EXIT_OK
@@ -660,14 +429,77 @@ def _cmd_unclaimed(args: argparse.Namespace) -> int:
 def _cmd_purge(args: argparse.Namespace) -> int:
     summary = maintenance.purge_all(_store(), yes=args.yes, confirm=_confirm())
     if summary.declined:
-        _out("Cancelled")
+        _out(_("Cancelled"))
     else:
-        _out("Removed: " + (", ".join(summary.removed) or "nothing to remove"))
+        _out(_("Removed: {items}", items=", ".join(summary.removed) or _("nothing to remove")))
     return EXIT_OK
 
 
 def _cmd_upgrade(args: argparse.Namespace) -> int:
     return maintenance.run_upgrade(dict(os.environ))
+
+
+def _cmd_encryption(args: argparse.Namespace) -> int:
+    verb, root = args.operands[0], paths.data_root()
+    if verb == "status":
+        result = encryption.status(root)
+        _json_or(args, lambda: encryption.status_to_json(result), lambda: encryption.format_status(result))
+        if not result.healthy:
+            _warn(_("encryption is on but the stored logins cannot be opened now; set KSWAP_PASSPHRASE or unlock the "
+                    "keyring"))
+        return EXIT_OK if result.healthy else EXIT_ERROR
+    _out(encryption.format_change(encryption.enable(root) if verb == "enable" else encryption.disable(root)))
+    return EXIT_OK
+
+
+# --- ide (experimental) ---------------------------------------------------------------------------------------
+
+
+def _ide_list(args: argparse.Namespace, rest: list[str]) -> int:
+    result = ide.list_accounts(IdeStore(paths.ide_root()), paths.ide_cache_dir())
+    _json_or(args, lambda: ideprint.list_to_json(result), lambda: ideprint.format_list(result, color=_color()))
+    return EXIT_OK
+
+
+def _ide_status(args: argparse.Namespace, rest: list[str]) -> int:
+    result = ide.status(IdeStore(paths.ide_root()), paths.ide_cache_dir())
+    _json_or(args, lambda: ideprint.status_to_json(result), lambda: ideprint.format_status(result, color=_color()))
+    return EXIT_OK
+
+
+def _ide_add(args: argparse.Namespace, rest: list[str]) -> int:
+    notes: list[str] = []
+    account = ide.add_login(IdeStore(paths.ide_root()), paths.ide_cache_dir(), slot=args.slot, alias=args.alias, confirm=_confirm(args.yes), notes=notes)
+    for note in notes:
+        _warn(note)
+    _out(_("Saved {label}", label=ide.label(account)))
+    return EXIT_OK
+
+
+def _ide_switch(args: argparse.Namespace, rest: list[str]) -> int:
+    backups = settings.backup_options()
+    result = ide.switch_to(IdeStore(paths.ide_root()), paths.ide_cache_dir(), target=rest[0] if rest else None, force=args.force,
+                           backups_keep=backups["backups_keep"], backups_max_age_days=backups["backups_max_age_days"])
+    for message in result.warnings:
+        _warn(message)
+    _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
+    return EXIT_OK
+
+
+def _ide_remove(args: argparse.Namespace, rest: list[str]) -> int:
+    confirm = _confirm()
+    confirm_active = (lambda prompt: True) if args.force_active else (confirm or _needs_force_active)
+    account = ide.remove_account(IdeStore(paths.ide_root()), paths.ide_cache_dir(), rest[0], yes=args.yes, confirm=confirm,
+                                 confirm_active=confirm_active)
+    _out(_("Removed {label}", label=ide.label(account)))
+    return EXIT_OK
+
+
+IDE_HANDLERS = {"list": _ide_list, "status": _ide_status, "add": _ide_add, "switch": _ide_switch, "remove": _ide_remove}
+
+
+def _cmd_ide(args: argparse.Namespace) -> int:
+    return IDE_HANDLERS[ide_verb(args.operands)](args, args.operands[1:])
 
 
 def _cmd_help(args: argparse.Namespace) -> int:
@@ -678,7 +510,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "ide": _cmd_ide, "run": _cmd_run, "exec": _cmd_exec, "encryption": _cmd_encryption, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }
@@ -694,7 +526,8 @@ def _in_container() -> bool:
 def _refuse_root() -> None:
     """kswap edits login files: as root it would leave them owned by root. Containers are allowed."""
     if os.geteuid() == 0 and not _in_container() and os.environ.get(ENV_ALLOW_ROOT) != "1":
-        raise KswapError(f"Do not run {PROG} as root (unless running in a container; or set {ENV_ALLOW_ROOT}=1)")
+        raise KswapError(_("Do not run {prog} as root (unless running in a container; or set {env_allow_root}=1)",
+                           prog=PROG, env_allow_root=ENV_ALLOW_ROOT))
 
 
 def _message(exc: BaseException) -> str:
@@ -704,7 +537,7 @@ def _message(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.strerror}: {exc.filename!r}" if exc.filename else exc.strerror
-    return f"unexpected error ({type(exc).__name__})"
+    return _("unexpected error ({type_name})", type_name=type(exc).__name__)
 
 
 def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> int:
@@ -715,26 +548,68 @@ def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> i
     if args is not None and args.json:
         _out(json_output.dumps(json_output.error_envelope(exc, message)))
     else:
-        print(f"{PROG}: error: {printable(message, keep_newlines=True)}", file=sys.stderr)
+        print(_("{prog}: error: {message}", prog=PROG, message=printable(message, keep_newlines=True)), file=sys.stderr)
     return EXIT_ERROR
 
 
 def _run(args: argparse.Namespace) -> int:
-    if args.command is None:
+    implicit_tui = args.command is None
+    if implicit_tui:
         if not sys.stdout.isatty():
-            raise UsageError(f"no command given; try '{PROG} help'")
-        return _cmd_help(args)
+            raise UsageError(_("no command given; try '{prog} help'", prog=PROG))
+        if not sys.stdin.isatty():
+            return _cmd_help(args)
+        args.command = "tui"  # kswap alone on a terminal opens the dashboard
     if args.command not in ROOT_EXEMPT:
         _refuse_root()
-    return HANDLERS[args.command](args)
+        for number in _store().repair_pending():  # a kswap killed mid-write left a slot ahead of the roster
+            _warn(_("repaired account {number}: its saved login had a new registration that sequence.json did not "
+                    "know yet", number=number))
+    try:
+        return HANDLERS[args.command](args)
+    except TerminalUnavailable:
+        if implicit_tui:  # a terminal that cannot draw it (TERM=dumb, too small, no curses): the help, as before the dashboard
+            return _cmd_help(args)
+        raise
+
+
+def _configured_language() -> str | None:
+    """The `ui.language` setting; None when it cannot be read (a broken file is reported by the command itself)."""
+    try:
+        return str(settings.load().value("ui.language"))
+    except Exception:  # noqa: BLE001  no settings, no HOME, a bad file: the locale decides
+        return None
+
+
+def _choose_language() -> None:
+    """KSWAP_LANG, then `ui.language`, then the locale (i18n.resolve); the setting is read only when the variable does not decide."""
+    configured = None if i18n.normalize(os.environ.get(i18n.ENV_LANG), strict=True) else _configured_language()
+    i18n.use(i18n.resolve(os.environ, configured))
+
+
+def _plain_streams() -> None:
+    """A stream whose encoding cannot show an accent (C locale with PYTHONUTF8=0, LANG=...ISO-8859-1, ASCII) prints `?` instead of failing."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            "\u00e7\u00e3".encode(stream.encoding or "ascii")
+        except (UnicodeEncodeError, LookupError):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None:
+                reconfigure(errors="replace")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one command and return its exit code (0, 1, 2 or 130); never calls sys.exit."""
     raw = list(sys.argv[1:] if argv is None else argv)
     args = None
+    _choose_language()
+    _plain_streams()
+    if "--json" in raw[:raw.index("--")] if "--" in raw else "--json" in raw:
+        i18n.use(i18n.ENGLISH)  # also for a command line argparse refuses: what a script reads is the same in every language
     try:
         args, translated = parse(raw)
+        if args.json:
+            i18n.use(i18n.ENGLISH)  # what a script reads is the same in every language
         if args.version:
             _out(f"{PROG} {__version__}")
             return EXIT_OK
@@ -744,13 +619,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate(args, translated)
         return _run(args)
     except UsageError as exc:
-        print(f"{PROG}: error: {printable(str(exc), keep_newlines=True)}\nTry '{PROG} help'.", file=sys.stderr)
+        print(_("{prog}: error: {exc}\nTry '{prog} help'.", prog=PROG, exc=printable(str(exc), keep_newlines=True)), file=sys.stderr)
         return EXIT_USAGE
     except accounts.Declined:
-        _out("Cancelled")
+        _out(_("Cancelled"))
         return EXIT_OK
     except KeyboardInterrupt:
-        print("Interrupted", file=sys.stderr)
+        print(_("Interrupted"), file=sys.stderr)
         return EXIT_INTERRUPTED
     except Exception as exc:  # KswapError or a bug: both end the command with exit 1
         return _fail(exc, args, bool(args and args.debug))
