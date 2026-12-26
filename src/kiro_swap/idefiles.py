@@ -30,6 +30,7 @@ from .exceptions import SwitchVerifyError, ValidationError
 from .fsutil import atomic_write_text, ensure_dir
 from .textsafe import is_clean
 from .usage import parse_timestamp
+from .i18n import _
 
 BACKUP_FLOOR = 5  # backups are never pruned below this many (by count)
 MACHINE_FIELD = "amplitudeDeviceId"  # belongs to the machine, not to the account
@@ -156,13 +157,13 @@ def _read_object(cache_dir: Path, name: str) -> dict | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     except UnicodeDecodeError:
-        raise ValidationError(f"{name} is not valid UTF-8 text") from None
+        raise ValidationError(_("{name} is not valid UTF-8 text", name=name)) from None
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
-        raise ValidationError(f"{name} is not valid JSON") from None
+        raise ValidationError(_("{name} is not valid JSON", name=name)) from None
     if not isinstance(data, dict):
-        raise ValidationError(f"{name} is not a JSON object")
+        raise ValidationError(_("{name} is not a JSON object", name=name))
     return data
 
 
@@ -185,38 +186,38 @@ def read_login(cache_dir: Path) -> IdeLogin:
 def validate(login: IdeLogin) -> None:
     """A login worth saving: a token with both tokens, and summary fields that are clean text."""
     if login.is_empty:
-        raise ValidationError("there is no IDE login to save")
+        raise ValidationError(_("there is no IDE login to save"))
     for variant in VARIANTS:
         token = login.files.get(variant.token_file)
         if token is None:
             continue
         for key in ("accessToken", "refreshToken"):
             if not isinstance(token.get(key), str) or not token[key]:
-                raise ValidationError(f"{variant.token_file} has no {key}")
+                raise ValidationError(_("{token_file} has no {key}", token_file=variant.token_file, key=key))
         for name in (variant.token_file, variant.connection_file):
             for key in _SUMMARY_FIELDS:
                 value = login.files.get(name, {}).get(key)
                 if value is not None and (not isinstance(value, str) or not is_clean(value)):
-                    raise ValidationError(f"{name}: {key} is not plain text (control characters)")
+                    raise ValidationError(_("{name}: {key} is not plain text (control characters)", name=name, key=key))
 
 
 def writeback_problem(live: IdeLogin, slot: IdeLogin) -> str | None:
     """Why the live login must not overwrite the owner's slot, or None when it may."""
     if live.variants != slot.variants:
-        return f"the login variants differ (live {', '.join(live.variants)}, slot {', '.join(slot.variants)})"
+        return _("the login variants differ (live {live}, slot {slot})", live=", ".join(live.variants), slot=", ".join(slot.variants))
     for variant in VARIANTS:
         token = live.files.get(variant.token_file)
         if token is None:
             continue
         name = registration_name(token)
         if name is not None and name not in live.files:
-            return "the live login is incomplete (the client registration is missing)"
+            return _("the live login is incomplete (the client registration is missing)")
         live_expiry = parse_timestamp(token.get("expiresAt"))
         if live_expiry is None:
-            return "the live token has no readable expiresAt"
+            return _("the live token has no readable expiresAt")
         slot_expiry = parse_timestamp(slot.files[variant.token_file].get("expiresAt"))
         if slot_expiry is not None and live_expiry < slot_expiry:
-            return "the live token is older than the one in the slot (it expires earlier)"
+            return _("the live token is older than the one in the slot (it expires earlier)")
     return None
 
 
@@ -254,7 +255,7 @@ def _plan(target: IdeLogin, live: IdeLogin) -> tuple[dict[str, dict], list[str]]
 def _refuse_symlinks(cache_dir: Path, names: list[str]) -> None:
     for path in (cache_dir, *(cache_dir / n for n in names)):
         if path.is_symlink():
-            raise ValidationError(f"refusing to write through a symlink: {path}")
+            raise ValidationError(_("refusing to write through a symlink: {path}", path=path))
 
 
 def _current_text(path: Path) -> str | None:
@@ -310,14 +311,16 @@ def _roll_back(cache_dir: Path, before: Mapping[str, str | None], backup: Path |
         except OSError:
             failed.append(name)
     if failed:
-        where = f"; the backup is in {backup}" if backup else ""
-        raise ValidationError(f"the previous login files could not be put back: {', '.join(failed)}{where}")
+        files = ", ".join(failed)
+        if backup:
+            raise ValidationError(_("the previous login files could not be put back: {files}; the backup is in {backup}", files=files, backup=backup))
+        raise ValidationError(_("the previous login files could not be put back: {files}", files=files))
 
 
 def _verify(cache_dir: Path, writes: Mapping[str, dict], removals: list[str]) -> None:
     got = read_login(cache_dir).files
     if any(got.get(name) != obj for name, obj in writes.items()) or any(name in got for name in removals):
-        raise SwitchVerifyError("the IDE login files did not read back as written")
+        raise SwitchVerifyError(_("the IDE login files did not read back as written"))
 
 
 def apply_login(

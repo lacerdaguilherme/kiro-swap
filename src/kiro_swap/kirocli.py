@@ -21,6 +21,7 @@ from typing import Iterator, Mapping
 
 from .exceptions import KiroCliError
 from .textsafe import is_clean
+from .i18n import _
 
 CLI_NAME = "kiro-cli"
 ENV_OVERRIDE = "KSWAP_KIRO_CLI"
@@ -77,7 +78,7 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
     if override:
         path = Path(os.path.abspath(override))
         if not _is_executable_file(path):
-            raise KiroCliError(f"{ENV_OVERRIDE} is not an executable file: {override}")
+            raise KiroCliError(_("{env_override} is not an executable file: {override}", env_override=ENV_OVERRIDE, override=override))
         return path
     for entry in env.get("PATH", "").split(os.pathsep):
         if not entry or not os.path.isabs(entry):
@@ -85,7 +86,7 @@ def locate_kiro_cli(env: Mapping[str, str] | None = None) -> Path:
         candidate = Path(entry) / CLI_NAME
         if _is_executable_file(candidate) and not _is_shim(candidate):
             return candidate
-    raise KiroCliError("kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)")
+    raise KiroCliError(_("kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)"))
 
 
 def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> dict[str, str]:
@@ -113,7 +114,7 @@ def private_cwd() -> Iterator[str]:
     try:
         workdir = tempfile.mkdtemp(prefix="kswap-kiro-")
     except OSError as exc:  # disk full, bad TMPDIR: the caller's failure path, not a traceback
-        raise KiroCliError(f"cannot create a private directory to run kiro-cli in: {exc.strerror or exc}") from None
+        raise KiroCliError(_("cannot create a private directory to run kiro-cli in: {strerror}", strerror=exc.strerror or exc)) from None
     try:
         yield workdir
     finally:
@@ -143,10 +144,10 @@ def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float):
                 _kill_group(proc)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.communicate(timeout=DRAIN_SECONDS)
-                raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
+                raise KiroCliError(_("kiro-cli {command} timed out after {timeout:g}s", command=args[0], timeout=timeout)) from None
             return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     except OSError as exc:
-        raise KiroCliError(f"cannot run kiro-cli {args[0]}: {exc.strerror or exc}") from None
+        raise KiroCliError(_("cannot run kiro-cli {command}: {strerror}", command=args[0], strerror=exc.strerror or exc)) from None
 
 
 @dataclass(frozen=True)
@@ -175,11 +176,11 @@ def whoami(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> WhoAmI:
     if start < 0:
         if "not logged in" in out.lower():
             return WhoAmI(None, None, None, None)
-        raise KiroCliError(f"kiro-cli whoami gave no JSON (exit {proc.returncode})")
+        raise KiroCliError(_("kiro-cli whoami gave no JSON (exit {returncode})", returncode=proc.returncode))
     try:
-        data, _ = json.JSONDecoder().raw_decode(out[start:])
+        data, _end = json.JSONDecoder().raw_decode(out[start:])
     except ValueError:
-        raise KiroCliError("kiro-cli whoami JSON is unreadable") from None
+        raise KiroCliError(_("kiro-cli whoami JSON is unreadable")) from None
     return WhoAmI(
         account_type=_text_or_none(data.get("accountType")),
         start_url=_text_or_none(data.get("startUrl")),
@@ -246,5 +247,5 @@ def usage_text(cli: Path, env: Mapping[str, str], timeout: float = 20.0) -> str:
     """
     proc = _run(cli, ["chat", "--no-interactive", "/usage", "--v2"], env, timeout)
     if proc.returncode != 0:
-        raise KiroCliError(f"kiro-cli /usage exited with {proc.returncode}")
+        raise KiroCliError(_("kiro-cli /usage exited with {returncode}", returncode=proc.returncode))
     return strip_ansi(proc.stdout + proc.stderr)

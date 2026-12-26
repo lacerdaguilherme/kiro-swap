@@ -17,13 +17,18 @@ from . import crypt, keysource
 from .crypt import Cipher
 from .exceptions import EncryptionError, EncryptionKeyMissing, StoreError, ValidationError, WrongPassphrase
 from .fsutil import atomic_write_json, atomic_write_text, loads_json
+from .i18n import N_, _
 
 STATE_NAME = "encryption.json"
 SCHEMA_VERSION = 1
-KEY_HINT = (
-    f"set {keysource.ENV_PASSPHRASE} to the passphrase (the same one `kswap encryption enable` used) "
+KEY_HINT = N_(
+    "set {env_passphrase} to the passphrase (the same one `kswap encryption enable` used) "
     "or unlock the desktop keyring that holds it"
-)
+)  # a msgid: key_hint() is the text
+
+
+def key_hint() -> str:
+    return _(KEY_HINT, env_passphrase=keysource.ENV_PASSPHRASE)
 
 
 def state_path(root: Path) -> Path:
@@ -37,14 +42,14 @@ def read_state(root: Path) -> dict[str, Any] | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeDecodeError) as exc:
-        raise StoreError(f"cannot read {STATE_NAME}: {getattr(exc, 'strerror', None) or 'not UTF-8 text'}") from None
+        raise StoreError(_("cannot read {state_name}: {reason}", state_name=STATE_NAME, reason=getattr(exc, "strerror", None) or _("not UTF-8 text"))) from None
     try:
         state = loads_json(text, state_path(root))
     except ValidationError as exc:
         raise StoreError(str(exc)) from None
     wrapped = state.get("wrapped") if isinstance(state, dict) else None
     if not isinstance(wrapped, dict) or state.get("schemaVersion") != SCHEMA_VERSION or not isinstance(state.get("kdf"), dict):
-        raise StoreError(f"{STATE_NAME}: not an encryption state of this version")
+        raise StoreError(_("{state_name}: not an encryption state of this version", state_name=STATE_NAME))
     return state
 
 
@@ -71,7 +76,7 @@ def unlock(state: Mapping[str, Any], passphrase: keysource.Passphrase) -> Cipher
         key = crypt.derive_key(passphrase.value, state["kdf"])
         return Cipher(crypt.open_envelope(key, state["wrapped"], crypt.AAD_DATA_KEY))
     except WrongPassphrase:
-        raise WrongPassphrase(f"the passphrase from {passphrase.source} does not open the encrypted data; {KEY_HINT}") from None
+        raise WrongPassphrase(_("the passphrase from {source} does not open the encrypted data; {key_hint}", source=passphrase.source, key_hint=key_hint())) from None
 
 
 def cipher_for(root: Path, environ: Mapping[str, str] | None = None) -> Cipher | None:
@@ -81,7 +86,7 @@ def cipher_for(root: Path, environ: Mapping[str, str] | None = None) -> Cipher |
         return None
     passphrase = keysource.find(environ)
     if passphrase is None:
-        raise EncryptionKeyMissing(f"the stored logins are encrypted and no passphrase is available: {KEY_HINT}")
+        raise EncryptionKeyMissing(_("the stored logins are encrypted and no passphrase is available: {key_hint}", key_hint=key_hint()))
     return unlock(state, passphrase)
 
 
@@ -93,16 +98,17 @@ def read_text(path: Path, root: Path) -> str:
     try:
         text = Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        raise ValidationError(f"{path} is not valid UTF-8 text") from None
+        raise ValidationError(_("{path} is not valid UTF-8 text", path=path)) from None
     if not crypt.is_sealed(text):
         return text
     cipher = cipher_for(root)
     if cipher is None:
-        raise EncryptionError(f"{Path(path).name} is encrypted but {STATE_NAME} is gone; restore {STATE_NAME} from a copy")
+        raise EncryptionError(_("{name} is encrypted but {state_name} is gone; restore {state_name} from a copy",
+                                name=Path(path).name, state_name=STATE_NAME))
     try:
         return cipher.open(text).decode("utf-8")
     except UnicodeDecodeError:
-        raise ValidationError(f"{path} does not hold UTF-8 text") from None
+        raise ValidationError(_("{path} does not hold UTF-8 text", path=path)) from None
 
 
 def read_json(path: Path, root: Path) -> Any:

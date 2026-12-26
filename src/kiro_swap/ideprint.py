@@ -8,14 +8,17 @@ from __future__ import annotations
 from typing import Any
 
 from . import paths
+from .i18n import _
 from .ide import IdeList, IdeStatus, IdeView, start_host, url_host
 from .textsafe import printable
 
 SCHEMA_VERSION = 1
-_HEADERS = ("", "#", "Alias", "Provider", "Start URL", "Region", "Expires", "Notes")
 _BOLD_GREEN, _DIM, _RESET = "\x1b[1;32m", "\x1b[2m", "\x1b[0m"
 _EMPTY = "-"
-_NO_ACCOUNTS = "No IDE accounts are managed yet. Sign in to the Kiro IDE, then run `kswap ide add`."
+
+
+def _headers() -> tuple[str, ...]:
+    return ("", "#", _("Alias"), _("Provider"), _("Start URL"), _("Region"), _("Expires"), _("Notes"))
 
 
 def _text(value: str | None) -> str:
@@ -29,18 +32,20 @@ def _row(view: IdeView) -> list[str]:
 
 
 def _footer(result: IdeList) -> list[str]:
-    lines = [f"Warning: the IDE login cannot be read: {printable(result.live_problem)}"] if result.live_problem else []
+    lines = [_("Warning: the IDE login cannot be read: {problem}", problem=printable(result.live_problem))] if result.live_problem else []
     if result.unclaimed:
-        lines.append(f"{result.unclaimed} unclaimed IDE login(s) kept under {paths.ide_root() / 'unclaimed'} (never overwritten; the files are slot files)")
+        lines.append(_("{count} unclaimed IDE login(s) kept under {folder} (never overwritten; the files are slot files)",
+                       count=result.unclaimed, folder=paths.ide_root() / "unclaimed"))
     return lines
 
 
 def format_list(result: IdeList, *, color: bool = False) -> str:
     """The account table (marker, number, alias, provider, start URL host, region, expiry, notes), then warnings."""
     if not result.accounts:
-        return "\n".join([_NO_ACCOUNTS, *_footer(result)])
+        return "\n".join([_("No IDE accounts are managed yet. Sign in to the Kiro IDE, then run `kswap ide add`."), *_footer(result)])
     rows = [_row(v) for v in result.accounts]
-    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(_HEADERS)]
+    headers = _headers()
+    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
 
     def line(cells: list[str]) -> str:
         return "  ".join(f"{c:<{w}}" for c, w in zip(cells, widths)).rstrip()
@@ -49,36 +54,44 @@ def format_list(result: IdeList, *, color: bool = False) -> str:
     for cells, view in zip(rows, result.accounts):
         text = line(cells)
         body.append(f"{_BOLD_GREEN}{text}{_RESET}" if color and view.active else text)
-    return "\n".join([line(list(_HEADERS)), *body, *_footer(result)])
+    return "\n".join([line(list(headers)), *body, *_footer(result)])
 
 
 def _login_line(status: IdeStatus) -> str:
     login = status.login
-    parts = [login.provider, login.auth_method, login.region and f"region {login.region}",
-             login.start_url and f"start URL host {url_host(login.start_url)}", f"files: {', '.join(login.variants)}"]
-    return "Live login: " + printable(", ".join(p for p in parts if p))
+    parts = [login.provider, login.auth_method, login.region and _("region {region}", region=login.region),
+             login.start_url and _("start URL host {host}", host=url_host(login.start_url)),
+             _("files: {files}", files=", ".join(login.variants))]
+    return _("Live login: {details}", details=printable(", ".join(p for p in parts if p)))
 
 
 def format_status(status: IdeStatus, *, color: bool = False) -> str:
     """The live IDE login, the account that owns it and whether the IDE runs."""
-    lines = ["Kiro IDE (experimental)"]
+    lines = [_("Kiro IDE (experimental)")]
     if status.problem:
-        lines.append(f"Warning: the IDE login cannot be read: {printable(status.problem)}")
+        lines.append(_("Warning: the IDE login cannot be read: {problem}", problem=printable(status.problem)))
     elif status.login.is_empty:
-        lines.append(f"Not logged in (no IDE login in {paths.ide_cache_dir()})")
+        lines.append(_("Not logged in (no IDE login in {folder})", folder=paths.ide_cache_dir()))
     else:
         lines.append(_login_line(status))
-        lines.append(f"Expires: {_text(status.login.expires_at)}")
+        lines.append(_("Expires: {when}", when=_text(status.login.expires_at)))
         if status.owner is not None:
-            active = f"Active: IDE account {status.owner.number}" + (f" ({printable(status.owner.alias)})" if status.owner.alias else "")
+            owner = status.owner
+            if owner.alias:
+                active = _("Active: IDE account {number} ({alias})", number=owner.number, alias=printable(owner.alias))
+            else:
+                active = _("Active: IDE account {number}", number=owner.number)
             lines.append(f"{_BOLD_GREEN}{active}{_RESET}" if color else active)
         else:
-            lines.append("The live IDE login is not managed by kswap (run `kswap ide add` to save it)")
-    lines.append(f"Managed IDE accounts: {status.total}")
-    lines.append(f"Kiro IDE: running (PIDs {', '.join(map(str, status.pids[:5]))}{', ...' if len(status.pids) > 5 else ''})"
-                 if status.pids else "Kiro IDE: not running")
+            lines.append(_("The live IDE login is not managed by kswap (run `kswap ide add` to save it)"))
+    lines.append(_("Managed IDE accounts: {count}", count=status.total))
+    if status.pids:
+        pids = ", ".join(map(str, status.pids[:5])) + (", ..." if len(status.pids) > 5 else "")
+        lines.append(_("Kiro IDE: running (PIDs {pids})", pids=pids))
+    else:
+        lines.append(_("Kiro IDE: not running"))
     if status.unclaimed:
-        lines.append(f"Unclaimed IDE logins: {status.unclaimed} (under {paths.ide_root() / 'unclaimed'})")
+        lines.append(_("Unclaimed IDE logins: {count} (under {folder})", count=status.unclaimed, folder=paths.ide_root() / "unclaimed"))
     return "\n".join(lines)
 
 

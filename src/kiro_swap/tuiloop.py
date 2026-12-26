@@ -15,6 +15,7 @@ from typing import Callable, Protocol, Sequence
 from . import tuimodel as m
 from .exceptions import KswapError
 from .textsafe import printable
+from .i18n import _
 
 
 class Screen(Protocol):
@@ -80,7 +81,7 @@ class Loop:
         watching = self.state.mode == m.MODE_WATCH
         notice = None
         if self.state.auto:
-            self._busy("Checking the credit (auto)...")
+            self._busy(_("Checking the credit (auto)..."))
             notice = _guard(self.app.auto_tick)
         failed = self._reload(refresh=watching and not self.state.auto)
         self._finish(failed or notice)
@@ -90,24 +91,25 @@ class Loop:
         notice = _guard(action)
         failed = self._reload(refresh=False)
         if failed and not notice.error:
-            notice = m.Notice(f"{notice.text} (the list could not be read again: {failed.text})", error=True)
+            notice = m.Notice(_("{text} (the list could not be read again: {error})", text=notice.text, error=failed.text), error=True)
         self._finish(notice)
 
     def _switch(self) -> None:
         row = m.selected(self.state)
         if row is not None:
-            self._change(f"Switching to account {row.number}...", lambda: self.app.switch(row.number))
+            self._change(_("Switching to account {number}...", number=row.number), lambda: self.app.switch(row.number))
 
     def _toggle_disabled(self) -> None:
         row = m.selected(self.state)
         if row is not None:
-            self._change(f"{'Enabling' if row.disabled else 'Disabling'} account {row.number}...",
+            text = _("Enabling account {number}...", number=row.number) if row.disabled else _("Disabling account {number}...", number=row.number)
+            self._change(text,
                          lambda: self.app.toggle_disabled(row.number, not row.disabled))
 
     def _toggle_auto(self) -> None:
         on = not self.state.auto
         self.state = m.notify(replace(self.state, auto=on), m.Notice(
-            f"Auto-switch on: every {self.state.interval:g}s, at each account's threshold" if on else "Auto-switch off"))
+            _("Auto-switch on: every {interval:g}s, at each account's threshold", interval=self.state.interval) if on else _("Auto-switch off")))
         self.next_at = self.clock()  # a check now
 
     def _watch(self, mode: str, can_return: bool) -> None:

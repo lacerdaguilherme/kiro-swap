@@ -20,6 +20,7 @@ from typing import Mapping
 from . import settings
 from .cliparse import COMPLETION_ACCOUNTS, COMPLETION_SHELLS, ENCRYPTION_VERBS, IDE_ARGUMENTS, OPERANDS, PROG, RULES, SUBCOMMAND_ALIASES, build_parser
 from .exceptions import KswapError, ValidationError
+from .i18n import _
 from .store import Store
 
 SHELLS = COMPLETION_SHELLS
@@ -29,7 +30,7 @@ FIXED_VALUES: Mapping[str, tuple[str, ...]] = {"--social": ("google", "github"),
 PATH_POSITIONS: Mapping[str, tuple[int, ...]] = {"export": (0,), "import": (0,), "map": (1,), "unmap": (0,)}
 CONFIG_ACTIONS = ("list", "get", "set", "unset", "path")
 IDE_VERBS = tuple(IDE_ARGUMENTS)  # `kswap ide VERB`: the verbs are completed, the IDE accounts are not
-_SAFE_HELP = re.compile(r"[^A-Za-z0-9 ,.%()/=-]")
+_SAFE_HELP = re.compile(r"[^\w ,.%()/=-]")  # letters of any language are fine in a description; quotes, $, backticks and : are not
 
 
 @dataclass(frozen=True)
@@ -301,5 +302,5 @@ RENDERERS = {"bash": render_bash, "zsh": render_zsh, "fish": render_fish}
 def script(shell: str) -> str:
     """The completion script for `shell`."""
     if shell not in RENDERERS:
-        raise ValidationError(f"unknown shell {shell!r}; use one of {', '.join(SHELLS)}")
+        raise ValidationError(_("unknown shell {shell!r}; use one of {shells}", shell=shell, shells=", ".join(SHELLS)))
     return RENDERERS[shell](build_model())

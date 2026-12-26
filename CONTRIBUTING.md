@@ -32,7 +32,7 @@ Do not run the real `kiro-cli` from a test, and do not put a real token, e-mail 
 - **Secrets stay out of output.** A token, refresh token or client secret is never printed, logged, put in `argv` or in an exception message. `AccountRows` prints key names only; keep it that way.
 - **Files:** 0600 in directories 0700, written atomically with `fsutil`, never through a symlink.
 - **Docs travel with the code.** A user-visible change updates `README.md` **and** `README.pt-BR.md`, `CHANGELOG.md` (under *Unreleased*), and `docs/formats.md` when a file or `--json` format changes. Fields in `--json` and in the export file only grow inside one `schemaVersion`.
-- **Language:** code, comments, messages, commits and docs in English (the Portuguese README is the one exception).
+- **Language:** code, comments, commits and docs in English (the Portuguese README is the one exception). Every message a person reads is `_("English text {name}", name=value)` (`from .i18n import _`; `N_("...")` marks a text that is translated later, where it is shown): named placeholders only, no f-strings, no sentence glued from fragments. Then `python tools/compile_messages.py --update`, translate the new entries in `src/kiro_swap/locales/pt_BR/LC_MESSAGES/kswap.po` (natural Brazilian Portuguese, with accents, the same `{placeholders}`), and `python tools/compile_messages.py` to rebuild the committed `.mo`. `--json` and the exit codes never depend on the language.
 
 ## Commits and pull requests
 

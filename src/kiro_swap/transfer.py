@@ -33,12 +33,13 @@ from .models import TOKEN_KEYS, Account, AccountRows, Usage, normalize_alias, no
 from .store import UNCLAIMED_CAP, Roster, Store
 from .textsafe import is_clean
 from .usage import UsageCache, parse_timestamp, reading_from_dict
+from .i18n import N_, _
 
 FORMAT_VERSION = 1
 STDOUT = "-"
 MAX_IMPORT_BYTES = 64 * 1024 * 1024  # an export of a few hundred accounts is well under 1 MiB
 _ROW_GROUPS = ("auth_kv", "state")
-_STDOUT_WARNING = (
+_STDOUT_WARNING = N_(  # a msgid
     "the export on stdout holds login credentials in plain text (tokens and client secrets); "
     "whatever captures this output can use them"
 )
@@ -148,11 +149,12 @@ def export_accounts(
     `encrypt` seals the file with the passphrase (EncryptionKeyMissing / EncryptionUnavailable before anything is written)."""
     to_stdout = out is None or str(out) == STDOUT
     if to_stdout and not (print_secrets or encrypt):
-        raise ValidationError("exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a file path")
+        raise ValidationError(_("exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a "
+                                "file path"))
     passphrase = _export_passphrase() if encrypt else None
     roster = store.load()
     if not roster.accounts:
-        raise ConfigError("no accounts to export: none are managed yet")
+        raise ConfigError(_("no accounts to export: none are managed yet"))
     chosen = [store.resolve(roster, account)] if account is not None else [roster.accounts[n] for n in roster.sequence]
     entries = [_entry(a, _rows_to_export(store, roster, a, kiro_db)) for a in chosen]
     if full:
@@ -165,11 +167,11 @@ def export_accounts(
         text = crypt.seal_with_passphrase(text.encode("utf-8"), passphrase)
     if to_stdout:
         (stdout or sys.stdout).write(text)
-        return ExportSummary(len(chosen), None, None if encrypt else _STDOUT_WARNING, encrypt)
+        return ExportSummary(len(chosen), None, None if encrypt else _(_STDOUT_WARNING), encrypt)
     try:
         atomic_write_text(Path(out), text)
     except OSError as exc:
-        raise ValidationError(f"cannot write {out}: {exc.strerror or exc}") from exc
+        raise ValidationError(_("cannot write {out}: {strerror}", out=out, strerror=exc.strerror or exc)) from exc
     return ExportSummary(len(chosen), str(out), None, encrypt)
 
 
@@ -179,7 +181,8 @@ def _export_passphrase() -> str:
     found = keysource.find()
     if found is None:
         raise EncryptionKeyMissing(
-            f"an encrypted export needs a passphrase: set {keysource.ENV_PASSPHRASE} (the same one opens the file on import)")
+            _("an encrypted export needs a passphrase: set {env_passphrase} (the same one opens the file on import)",
+              env_passphrase=keysource.ENV_PASSPHRASE))
     return found.value
 
 
@@ -209,37 +212,39 @@ def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
     if value is None and nullable:
         return None
     if not isinstance(value, str) or (not nullable and not value.strip()):
-        raise ValidationError(f"field {key!r} must be {'text or null' if nullable else 'non-empty text'}")
+        if nullable:
+            raise ValidationError(_("field {key!r} must be text or null", key=key))
+        raise ValidationError(_("field {key!r} must be non-empty text", key=key))
     if not is_clean(value):
-        raise ValidationError(f"field {key!r} must not contain control characters")
+        raise ValidationError(_("field {key!r} must not contain control characters", key=key))
     return value
 
 
 def _rows(raw: Any) -> AccountRows:
     if not isinstance(raw, dict) or set(raw) - set(_ROW_GROUPS):
-        raise ValidationError("'rows' must hold only auth_kv and state")
+        raise ValidationError(_("'rows' must hold only auth_kv and state"))
     groups = {}
     for name in _ROW_GROUPS:
         part = raw.get(name, {})
         if not isinstance(part, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in part.items()):
-            raise ValidationError(f"rows.{name} must map text to text")
+            raise ValidationError(_("rows.{name} must map text to text", name=name))
         groups[name] = part
     return AccountRows(auth_kv=groups["auth_kv"], state=groups["state"])
 
 
 def _incoming(entry: Any) -> _Incoming:
     if not isinstance(entry, dict):
-        raise ValidationError("must be an object")
+        raise ValidationError(_("must be an object"))
     rows = _rows(entry.get("rows"))
     validate_rows(rows)
     token_type = rows.token_type
     if token_type is None or entry.get("tokenType") != token_type:
-        raise ValidationError("tokenType does not match the token in the rows")
+        raise ValidationError(_("tokenType does not match the token in the rows"))
     if entry.get("fingerprint") != rows.fingerprint:
-        raise ValidationError("fingerprint does not match the registration in the rows")
+        raise ValidationError(_("fingerprint does not match the registration in the rows"))
     disabled = entry.get("disabled", False)
     if not isinstance(disabled, bool):
-        raise ValidationError("field 'disabled' must be true or false")
+        raise ValidationError(_("field 'disabled' must be true or false"))
     alias, threshold = entry.get("alias"), entry.get("threshold")
     usage = None if entry.get("usage") is None else _reading(entry["usage"])
     return _Incoming(
@@ -264,7 +269,7 @@ def _reading(raw: Any) -> Usage:
     snake = {v: k for k, v in _USAGE_CAMEL.items()}
     usage = reading_from_dict({snake.get(k, k): v for k, v in raw.items()} if isinstance(raw, dict) else raw)
     if usage is None:
-        raise ValidationError("field 'usage' is not a credit reading")
+        raise ValidationError(_("field 'usage' is not a credit reading"))
     return usage
 
 
@@ -273,11 +278,11 @@ def _settings_of(raw: Any) -> dict[str, Any]:
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValidationError("'settings' must be an object")
+        raise ValidationError(_("'settings' must be an object"))
     try:
         return {key: settings.checked(key, value) for key, value in raw.items() if key in settings.KEYS}
     except ConfigError as exc:
-        raise ValidationError(f"settings: {exc}") from exc
+        raise ValidationError(_("settings: {exc}", exc=exc)) from exc
 
 
 def _check_unique(items: list[_Incoming]) -> None:
@@ -286,7 +291,7 @@ def _check_unique(items: list[_Incoming]) -> None:
         keys = {"alias": item.alias, "fingerprint": item.fingerprint, "login": (item.email.lower(), item.start_url)}
         for kind, value in keys.items():
             if value is not None and value in seen[kind]:
-                raise ValidationError(f"account #{index}: duplicates an earlier account in the file ({kind})")
+                raise ValidationError(_("account #{index}: duplicates an earlier account in the file ({kind})", index=index, kind=kind))
             seen[kind].add(value)
 
 
@@ -295,10 +300,10 @@ def _read_text(src: Path) -> str:
     fd = os.open(src, os.O_RDONLY | os.O_NONBLOCK)  # NONBLOCK: opening a FIFO must not wait for a writer
     with os.fdopen(fd, "rb") as handle:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValidationError(f"{src} is not a regular file")
+            raise ValidationError(_("{src} is not a regular file", src=src))
         data = handle.read(MAX_IMPORT_BYTES + 1)
     if len(data) > MAX_IMPORT_BYTES:
-        raise ValidationError(f"{src} is larger than {MAX_IMPORT_BYTES // 2**20} MiB: not an export file")
+        raise ValidationError(_("{src} is larger than {megabytes} MiB: not an export file", src=src, megabytes=MAX_IMPORT_BYTES // 2**20))
     return data.decode("utf-8")
 
 
@@ -313,13 +318,14 @@ class _Bundle:
 def read_stdin(stream: TextIO) -> str:
     """The export text for `import -`: refuses a terminal (it would wait for typing) and input over MAX_IMPORT_BYTES."""
     if stream.isatty():
-        raise ValidationError("`import -` reads an export from standard input; pipe the file into it (kswap import - < file.json)")
+        raise ValidationError(_("`import -` reads an export from standard input; pipe the file into it (kswap import - < "
+                                "file.json)"))
     try:
         text = stream.read(MAX_IMPORT_BYTES + 1)
     except (OSError, UnicodeDecodeError) as exc:
-        raise ValidationError(f"cannot read standard input: {getattr(exc, 'strerror', None) or 'not UTF-8 text'}") from exc
+        raise ValidationError(_("cannot read standard input: {reason}", reason=getattr(exc, "strerror", None) or _("not UTF-8 text"))) from exc
     if len(text) > MAX_IMPORT_BYTES:
-        raise ValidationError(f"standard input is larger than {MAX_IMPORT_BYTES // 2**20} MiB: not an export file")
+        raise ValidationError(_("standard input is larger than {megabytes} MiB: not an export file", megabytes=MAX_IMPORT_BYTES // 2**20))
     return text
 
 
@@ -327,7 +333,7 @@ def _read_file(src: Path) -> _Bundle:
     try:
         text = _read_text(src)
     except (OSError, UnicodeDecodeError) as exc:
-        raise ValidationError(f"cannot read {src}: {getattr(exc, 'strerror', None) or 'unreadable'}") from exc
+        raise ValidationError(_("cannot read {src}: {reason}", src=src, reason=getattr(exc, "strerror", None) or _("unreadable"))) from exc
     return _parse(text, str(src))
 
 
@@ -335,9 +341,9 @@ def _unseal(text: str, label: str) -> str:
     try:
         return crypt.open_with_passphrase(text, _export_passphrase()).decode("utf-8")
     except EncryptionKeyMissing:
-        raise EncryptionKeyMissing(f"{label} is encrypted: set {keysource.ENV_PASSPHRASE} to the passphrase it was exported with") from None
+        raise EncryptionKeyMissing(_("{label} is encrypted: set {env_passphrase} to the passphrase it was exported with", label=label, env_passphrase=keysource.ENV_PASSPHRASE)) from None
     except UnicodeDecodeError:
-        raise ValidationError(f"{label} does not hold UTF-8 text") from None
+        raise ValidationError(_("{label} does not hold UTF-8 text", label=label)) from None
 
 
 def _parse(text: str, label: str) -> _Bundle:
@@ -348,21 +354,22 @@ def _parse(text: str, label: str) -> _Bundle:
     try:
         raw = json.loads(text)
     except ValueError as exc:
-        raise ValidationError(f"{label} is not valid JSON: {exc}") from exc
+        raise ValidationError(_("{label} is not valid JSON: {exc}", label=label, exc=exc)) from exc
     if not isinstance(raw, dict):
-        raise ValidationError("the file must hold a JSON object")
+        raise ValidationError(_("the file must hold a JSON object"))
     version = raw.get("schemaVersion")
     if version != FORMAT_VERSION or isinstance(version, bool):
-        raise ValidationError(f"unsupported schemaVersion {version!r} (this kswap reads {FORMAT_VERSION})")
+        raise ValidationError(_("unsupported schemaVersion {version!r} (this kswap reads {format_version})",
+                                version=version, format_version=FORMAT_VERSION))
     entries = raw.get("accounts")
     if not isinstance(entries, list) or not entries:
-        raise ValidationError("'accounts' must be a non-empty list")
+        raise ValidationError(_("'accounts' must be a non-empty list"))
     items = []
     for index, entry in enumerate(entries, 1):
         try:
             items.append(_incoming(entry))
         except (ValidationError, MixedTokenTypes) as exc:
-            raise ValidationError(f"account #{index}: {exc}") from exc
+            raise ValidationError(_("account #{index}: {exc}", index=index, exc=exc)) from exc
     _check_unique(items)
     return _Bundle(items, _settings_of(raw.get("settings")))
 
@@ -380,7 +387,7 @@ def _existing(store: Store, roster: Roster, item: _Incoming) -> Account | None:
 
 def _new_account(store: Store, roster: Roster, item: _Incoming, taken_ids: set[str]) -> Account:
     if item.alias is not None and any(a.alias == item.alias for a in roster.accounts.values()):
-        raise ValidationError(f"alias {item.alias!r} is already used by an account here; nothing was imported")
+        raise ValidationError(_("alias {alias!r} is already used by an account here; nothing was imported", alias=item.alias))
     slot_id = store.new_id()
     while slot_id in taken_ids:
         slot_id = store.new_id()
@@ -429,7 +436,7 @@ def import_accounts(store: Store, src: Path | None, *, force: bool = False, prun
     (`Store.repair_pending`). Nothing is lost: the replaced login is in unclaimed/. Only UNCLAIMED_CAP are
     kept, so a `force` that would have to delete older ones is refused (ValidationError, nothing written)
     unless `prune_unclaimed`: the ids of the dropped ones then come back in `pruned`, those still on disk in `kept`."""
-    bundle = _parse(text, "the input") if text is not None else _read_file(Path(src))
+    bundle = _parse(text, _("the input")) if text is not None else _read_file(Path(src))
     items = bundle.items
     with FileLock(paths.lock_file()):
         before = store.load()
@@ -480,8 +487,9 @@ def _refuse_silent_pruning(store: Store, new_copies: int, allowed: bool) -> None
     overflow = store.unclaimed_count() + new_copies - UNCLAIMED_CAP
     if overflow > 0 and not allowed:
         raise ValidationError(
-            f"--force would delete {overflow} older unclaimed login(s) to keep {UNCLAIMED_CAP} (each overwritten slot keeps a copy there); "
-            "free some with `kswap unclaimed --purge ID`, or add --prune-unclaimed to let the oldest go; nothing was imported"
+            _("--force would delete {overflow} older unclaimed login(s) to keep {unclaimed_cap} (each "
+              "overwritten slot keeps a copy there); free some with `kswap unclaimed --purge ID`, or add "
+              "--prune-unclaimed to let the oldest go; nothing was imported", overflow=overflow, unclaimed_cap=UNCLAIMED_CAP)
         )
 
 

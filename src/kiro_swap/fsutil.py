@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .exceptions import ValidationError
+from .i18n import _
 
 DIR_MODE = 0o700
 FILE_MODE = 0o600
@@ -25,11 +26,11 @@ def ensure_dir(path: Path) -> Path:
             directory.mkdir(mode=DIR_MODE)
         except FileExistsError:  # a dangling symlink or a file looks "missing" to exists()
             if not directory.is_dir():
-                raise ValidationError(f"{directory} exists but is not a directory") from None
+                raise ValidationError(_("{directory} exists but is not a directory", directory=directory)) from None
             continue
         os.chmod(directory, DIR_MODE)  # mkdir's mode is masked by the umask
     if not path.is_dir():
-        raise ValidationError(f"{path} exists but is not a directory")
+        raise ValidationError(_("{path} exists but is not a directory", path=path))
     current = stat.S_IMODE(path.stat().st_mode)
     if current & 0o077:
         os.chmod(path, current & ~0o077)
@@ -45,7 +46,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int = FILE_MODE, follow
     path = Path(path)
     if path.is_symlink():
         if not follow_symlink:
-            raise ValidationError(f"refusing to write through a symlink: {path}")
+            raise ValidationError(_("refusing to write through a symlink: {path}", path=path))
         path = path.resolve()
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
@@ -87,7 +88,7 @@ def read_json(path: Path) -> Any:
     try:
         text = Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        raise ValidationError(f"{path} is not valid UTF-8 text") from None
+        raise ValidationError(_("{path} is not valid UTF-8 text", path=path)) from None
     return loads_json(text, path)
 
 
@@ -96,6 +97,6 @@ def loads_json(text: str, path: Path) -> Any:
     try:
         return json.loads(text)
     except ValueError as exc:
-        raise ValidationError(f"{path} is not valid JSON: {exc}") from exc
+        raise ValidationError(_("{path} is not valid JSON: {exc}", path=path, exc=exc)) from exc
     except RecursionError:  # absurdly nested input
-        raise ValidationError(f"{path} is not valid JSON: nested too deeply") from None
+        raise ValidationError(_("{path} is not valid JSON: nested too deeply", path=path)) from None

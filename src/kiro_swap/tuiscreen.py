@@ -19,16 +19,17 @@ from typing import Iterator, Mapping, Sequence, TextIO
 from . import tuimodel as m
 from .exceptions import TerminalUnavailable
 from .tuiloop import App, Loop
+from .i18n import N_, _
 
 _MAX_WAIT_MS = 3_600_000  # curses takes an int of milliseconds; a longer wait only wakes up and waits again
-_FALLBACK = "use `kswap list` or `kswap status` instead"
+_FALLBACK = N_("use `kswap list` or `kswap status` instead")  # a msgid: `_(_FALLBACK)` where it is shown
 
 
 def _load_curses() -> ModuleType:
     try:
         import curses
     except ImportError:
-        raise TerminalUnavailable(f"this Python has no curses module (_curses), which the dashboard needs; {_FALLBACK}") from None
+        raise TerminalUnavailable(_("this Python has no curses module (_curses), which the dashboard needs; {fallback}", fallback=_(_FALLBACK))) from None
     return curses
 
 
@@ -43,12 +44,14 @@ def _terminal_size(stream: TextIO) -> tuple[int, int] | None:
 def check_terminal(env: Mapping[str, str], stdin: TextIO, stdout: TextIO) -> None:
     """Raise TerminalUnavailable unless a dashboard can be drawn here."""
     if not (stdin.isatty() and stdout.isatty()):
-        raise TerminalUnavailable(f"the dashboard needs an interactive terminal (stdin and stdout must be a TTY); {_FALLBACK}")
+        raise TerminalUnavailable(_("the dashboard needs an interactive terminal (stdin and stdout must be a TTY); {fallback}", fallback=_(_FALLBACK)))
     if env.get("TERM", "") in ("", "dumb"):
-        raise TerminalUnavailable(f"the dashboard cannot run with TERM={env.get('TERM') or '(unset)'}: set TERM to your terminal's type (for example xterm-256color); {_FALLBACK}")
+        raise TerminalUnavailable(_("the dashboard cannot run with TERM={term}: set TERM to your terminal's type (for example "
+                                    "xterm-256color); {fallback}", term=env.get('TERM') or _("(unset)"), fallback=_(_FALLBACK)))
     size = _terminal_size(stdout)
     if size is not None and not m.fits(*size):
-        raise TerminalUnavailable(f"the terminal is too small ({size[0]}x{size[1]}); the dashboard needs at least {m.MIN_WIDTH}x{m.MIN_HEIGHT}")
+        raise TerminalUnavailable(_("the terminal is too small ({width}x{height}); the dashboard needs at least "
+                                    "{min_width}x{min_height}", width=size[0], height=size[1], min_width=m.MIN_WIDTH, min_height=m.MIN_HEIGHT))
 
 
 class CursesScreen:
@@ -137,7 +140,8 @@ def _session(curses: ModuleType) -> Iterator[CursesScreen]:
     try:
         window = curses.initscr()
     except curses.error as exc:
-        raise TerminalUnavailable(f"curses could not start on TERM={os.environ.get('TERM', '')!r} ({exc}); {_FALLBACK}") from None
+        raise TerminalUnavailable(_("curses could not start on TERM={term!r} ({exc}); {fallback}",
+                                    term=os.environ.get("TERM", ""), exc=exc, fallback=_(_FALLBACK))) from None
     try:
         curses.noecho()
         curses.cbreak()

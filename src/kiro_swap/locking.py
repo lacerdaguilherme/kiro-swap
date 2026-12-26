@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .exceptions import LockTimeout
 from .fsutil import FILE_MODE, ensure_dir
+from .i18n import _
 
 DEFAULT_TIMEOUT = 10.0
 _POLL_SECONDS = 0.05
@@ -36,7 +37,7 @@ class FileLock:
                 if time.monotonic() >= deadline:
                     os.close(fd)
                     raise LockTimeout(
-                        f"another kswap holds the lock ({self.path}); gave up after {self.timeout:g}s"
+                        _("another kswap holds the lock ({path}); gave up after {timeout:g}s", path=self.path, timeout=self.timeout)
                     ) from None
                 time.sleep(_POLL_SECONDS)
 

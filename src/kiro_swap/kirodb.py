@@ -31,6 +31,7 @@ from .models import (
     STATE_ACCOUNT_KEYS,
     AccountRows,
 )
+from .i18n import _
 
 _REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 _START_URL_KEY = "auth.idc.start-url"
@@ -67,10 +68,10 @@ def _text(key: str, value: object) -> str | None:
         try:
             return value.decode("utf-8")
         except UnicodeDecodeError:
-            raise DbError(f"row {key!r} is not valid UTF-8 text") from None
+            raise DbError(_("row {key!r} is not valid UTF-8 text", key=key)) from None
     if isinstance(value, str):
         return value
-    raise DbError(f"row {key!r} has an unexpected storage type ({type(value).__name__})")
+    raise DbError(_("row {key!r} has an unexpected storage type ({type_name})", key=key, type_name=type(value).__name__))
 
 
 def _read_rows(conn: sqlite3.Connection) -> AccountRows:
@@ -87,7 +88,7 @@ def _read_rows(conn: sqlite3.Connection) -> AccountRows:
             if key in AUTH_KV_MACHINE_KEYS:
                 continue
             if key not in AUTH_KV_ACCOUNT_KEYS:
-                raise UnknownAuthKey(f"unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know")
+                raise UnknownAuthKey(_("unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know", key=key))
         text = _text(key, value)
         if text is not None:
             (auth_kv if table == "auth_kv" else state)[key] = text
@@ -105,7 +106,7 @@ def read_account_rows(db: Path) -> AccountRows:
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        raise DbError(f"cannot read the kiro-cli database {db}: {exc}") from exc
+        raise DbError(_("cannot read the kiro-cli database {db}: {exc}", db=db, exc=exc)) from exc
 
 
 # --- validation ----------------------------------------------------------------
@@ -117,7 +118,7 @@ def _json_object(key: str, value: str) -> None:
     except ValueError:
         ok = False
     if not ok:
-        raise ValidationError(f"{key}: value must be a JSON object")
+        raise ValidationError(_("{key}: value must be a JSON object", key=key))
 
 
 def _unquote(value: str) -> str:
@@ -135,16 +136,16 @@ def validate_rows(rows: AccountRows) -> None:
     """Refuse anything that is not an account row, or whose value has the wrong shape."""
     for key in rows.auth_kv:
         if key not in AUTH_KV_ACCOUNT_KEYS:
-            raise ValidationError(f"auth_kv key {key!r} is not on the account allowlist")
+            raise ValidationError(_("auth_kv key {key!r} is not on the account allowlist", key=key))
     for key in rows.state:
         if key not in STATE_ACCOUNT_KEYS:
-            raise ValidationError(f"state key {key!r} is not on the account allowlist")
+            raise ValidationError(_("state key {key!r} is not on the account allowlist", key=key))
     for key, value in rows.auth_kv.items():
         _json_object(key, value)
     if _START_URL_KEY in rows.state and not _unquote(rows.state[_START_URL_KEY]).startswith("https://"):
-        raise ValidationError(f"{_START_URL_KEY}: must start with https://")
+        raise ValidationError(_("{start_url_key}: must start with https://", start_url_key=_START_URL_KEY))
     if _REGION_KEY in rows.state and not _REGION_RE.fullmatch(_unquote(rows.state[_REGION_KEY])):
-        raise ValidationError(f"{_REGION_KEY}: not an AWS region name")
+        raise ValidationError(_("{region_key}: not an AWS region name", region_key=_REGION_KEY))
     if _PROFILE_KEY in rows.state:
         _json_object(_PROFILE_KEY, rows.state[_PROFILE_KEY])
     rows.token_type  # raises MixedTokenTypes
@@ -159,9 +160,10 @@ def check_writable(db: Path) -> None:
         return
     target = os.path.realpath(db)
     raise SymlinkedDatabase(
-        f"{db} is a symlink (to {target}); kswap never writes through a symlink.\n"
-        "Make it a real file first by copying the target over the link, then run this again:\n"
-        f"  cp --remove-destination {shlex.quote(target)} {shlex.quote(str(db))}"
+        _("{db} is a symlink (to {target}); kswap never writes through a symlink.\nMake it a real file "
+          "first by copying the target over the link, then run this again:\n  cp --remove-destination "
+          "{target_quoted} {db_quoted}", db=db, target=target,
+          target_quoted=shlex.quote(target), db_quoted=shlex.quote(str(db)))
     )
 
 
@@ -191,7 +193,7 @@ def _replace_rows(conn: sqlite3.Connection, rows: AccountRows) -> None:
 def _commit(conn: sqlite3.Connection, db: Path, opened: str) -> None:
     """Last guard before the COMMIT: the path must still be the regular file that was opened."""
     if os.path.islink(db) or os.path.realpath(db) != opened:
-        raise SymlinkedDatabase(f"{db} changed (symlink or different target) while kswap was writing; nothing was committed")
+        raise SymlinkedDatabase(_("{db} changed (symlink or different target) while kswap was writing; nothing was committed", db=db))
     conn.execute("COMMIT")
 
 
@@ -203,8 +205,8 @@ def _restore_before(conn: sqlite3.Connection, db: Path, opened: str, before: Acc
     _replace_rows(conn, before)
     if _read_rows(conn) == before:
         _commit(conn, db, opened)
-        raise SwitchVerifyError("the database did not read back as the new login; the previous login was restored")
-    raise SwitchVerifyError("the database did not read back as the new login; the transaction was rolled back")
+        raise SwitchVerifyError(_("the database did not read back as the new login; the previous login was restored"))
+    raise SwitchVerifyError(_("the database did not read back as the new login; the transaction was rolled back"))
 
 
 def _swap(
@@ -270,11 +272,11 @@ def swap_account_rows(
     try:
         conn = _connect_rw(db)
     except sqlite3.Error as exc:
-        raise DbError(f"cannot open the kiro-cli database {db} for writing: {exc}") from exc
+        raise DbError(_("cannot open the kiro-cli database {db} for writing: {exc}", db=db, exc=exc)) from exc
     try:
         return _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days, backups_cipher)
     except sqlite3.Error as exc:
-        raise DbError(f"kiro-cli database {db}: {exc}") from exc
+        raise DbError(_("kiro-cli database {db}: {exc}", db=db, exc=exc)) from exc
     finally:
         conn.close()
 
@@ -397,7 +399,7 @@ def _backup(db: Path, backup_dir: Path, keep: int, mode: str, rows: AccountRows,
         ensure_dir(backup_dir)  # 0700, parents included; an existing loose directory is tightened
         path = _create_private_file(backup_dir, BACKUP_SEALED_SUFFIX if cipher is not None else "")
     except (OSError, ValidationError) as exc:
-        raise DbError(f"cannot create the backup in {backup_dir}: {exc}") from exc
+        raise DbError(_("cannot create the backup in {backup_dir}: {exc}", backup_dir=backup_dir, exc=exc)) from exc
     try:
         _write_plain_backup(db, path, mode, rows) if cipher is None else _write_sealed_backup(db, path, mode, rows, cipher)
     except BaseException:

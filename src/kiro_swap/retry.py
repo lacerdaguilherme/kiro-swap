@@ -33,6 +33,7 @@ from .models import SEMANTICS_USED, USAGE_OK, Account, Usage
 from .store import Store
 from .textsafe import printable
 from .usage import UsageCache
+from .i18n import _
 
 LIMIT_MARK = "UsageLimitReachedError"
 TAIL_BYTES = 64 * 1024
@@ -53,7 +54,7 @@ def run_child(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, str]:
     try:
         child = subprocess.Popen(list(argv), env=dict(env), stderr=subprocess.PIPE)
     except OSError as exc:
-        raise KiroCliError(f"cannot run kiro-cli: {exc.strerror or exc}") from None
+        raise KiroCliError(_("cannot run kiro-cli: {strerror}", strerror=exc.strerror or exc)) from None
     tail = bytearray()
     pump = threading.Thread(target=_pump, args=(child, tail), daemon=True)
     pump.start()
@@ -92,7 +93,7 @@ class ExecContext:
 
 
 def _label(account: Account) -> str:
-    return printable(f"account {account.number} ({account.email})")
+    return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
 
 def _exhausted_reading(now: datetime) -> Usage:
@@ -126,7 +127,7 @@ def exec_with_retry(ctx: ExecContext, args: Sequence[str]) -> int:
     Returns the exit code of the last run. KswapError (no accounts, a switch that failed before it changed anything)
     is raised only before the first run; later ones are reported and the last exit code is returned."""
     if not ctx.store.load().accounts:
-        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+        raise ConfigError(_("No accounts are managed yet; run `kswap add` first"))
     env = runs.child_env(ctx.base_env)
     failed: dict[int, Account] = {}
     while True:
@@ -135,20 +136,20 @@ def exec_with_retry(ctx: ExecContext, args: Sequence[str]) -> int:
             return code
         owner = _live_owner(ctx)
         if owner is None:
-            ctx.notify("the usage limit was reached, but the live login is not a managed account; not switching")
+            ctx.notify(_("the usage limit was reached, but the live login is not a managed account; not switching"))
             return code
         failed[owner.number] = owner
-        ctx.notify(f"{_label(owner)} reached its usage limit")
+        ctx.notify(_("{label} reached its usage limit", label=_label(owner)))
         try:
             result = _switch_away(ctx, failed)
         except KswapError as exc:
-            ctx.notify(f"could not switch to another account: {printable(str(exc))}")
+            ctx.notify(_("could not switch to another account: {exc}", exc=printable(str(exc))))
             return code
         for message in result.warnings:
-            ctx.notify(f"warning: {printable(message)}")
+            ctx.notify(_("warning: {message}", message=printable(message)))
         if not result.switched or result.to is None or result.to.number in failed:
-            ctx.notify(f"no other account to try ({printable(result.message)})")
+            ctx.notify(_("no other account to try ({message})", message=printable(result.message)))
             return code
         autoswitch.record_switch(None, datetime.now(timezone.utc), owner, result.to)
-        ctx.notify(f"switched to {_label(result.to)}; running the command again")
+        ctx.notify(_("switched to {label}; running the command again", label=_label(result.to)))
 

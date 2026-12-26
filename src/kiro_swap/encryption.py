@@ -25,6 +25,7 @@ from .fsutil import atomic_write_bytes, ensure_dir
 from .models import Account
 from .locking import FileLock
 from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR, Store
+from .i18n import _
 
 GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS, GROUP_IDE = "credentials", "unclaimed", "backups", "ide"
 GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS, GROUP_IDE)
@@ -153,9 +154,10 @@ def _scrub_profiles(root: Path) -> tuple[int, tuple[str, ...]]:
                 notes += runs.scrub_profile(store, account)
                 done += not runs.profile_has_login(account)
         except AccountBusy:
-            notes.append(f"account {account.number}: a `kswap run` is in progress, its profile keeps the login in plain text until it ends; run `kswap encryption enable` again then")
+            notes.append(_("account {number}: a `kswap run` is in progress, its profile keeps the login in plain text until "
+                           "it ends; run `kswap encryption enable` again then", number=account.number))
         except KswapError as exc:
-            notes.append(f"account {account.number}: its profile keeps the login in plain text ({exc})")
+            notes.append(_("account {number}: its profile keeps the login in plain text ({exc})", number=account.number, exc=exc))
     return done, tuple(notes)
 
 
@@ -195,7 +197,7 @@ def _replace_checked(path: Path, produced: bytes, verify: Callable[[bytes], bool
     try:
         atomic_write_bytes(stage, produced)
         if not verify(stage.read_bytes()):
-            raise EncryptionError(f"could not verify the converted copy of {path.name}; the original was kept")
+            raise EncryptionError(_("could not verify the converted copy of {name}; the original was kept", name=path.name))
         os.replace(stage, path)
     finally:
         stage.unlink(missing_ok=True)
@@ -229,14 +231,14 @@ def _open(path: Path, cipher: crypt.Cipher) -> bool:
 def _convert_all(root: Path, convert: Callable[[Path, crypt.Cipher], bool], cipher: crypt.Cipher) -> tuple[int, int]:
     """Apply `convert` to every target; (converted, already in the target form). A failure says how far it got."""
     done = skipped = 0
-    for _, path in _targets(root):
+    for _kind, path in _targets(root):
         try:
             converted = convert(path, cipher)
         except (OSError, EncryptionError) as exc:
             reason = exc if isinstance(exc, EncryptionError) else (exc.strerror or type(exc).__name__)
             raise EncryptionError(
-                f"stopped at {path.name} after {done} file(s): {reason}. No login was lost: every file is still readable. "
-                "Run the command again to finish, or `kswap encryption disable` to go back"
+                _("stopped at {name} after {done} file(s): {reason}. No login was lost: every file is still "
+                  "readable. Run the command again to finish, or `kswap encryption disable` to go back", name=path.name, done=done, reason=reason)
             ) from None
         done, skipped = done + converted, skipped + (not converted)
     return done, skipped
@@ -252,8 +254,9 @@ def _choose_passphrase(environ: Mapping[str, str] | None) -> tuple[keysource.Pas
         return found, False
     if keysource.keyring_tool() is None:
         raise EncryptionKeyMissing(
-            f"no passphrase to protect the logins with: set {keysource.ENV_PASSPHRASE} (and keep it: without it the logins stay "
-            "shut), or install libsecret's `secret-tool` and unlock a desktop keyring so kswap can keep a passphrase there"
+            _("no passphrase to protect the logins with: set {env_passphrase} (and keep it: without it the "
+              "logins stay shut), or install libsecret's `secret-tool` and unlock a desktop keyring so kswap "
+              "can keep a passphrase there", env_passphrase=keysource.ENV_PASSPHRASE)
         )
     return keysource.create_in_keyring(), True
 
@@ -264,7 +267,7 @@ def _start(root: Path, environ: Mapping[str, str] | None) -> tuple[crypt.Cipher,
     if state is not None:
         found = keysource.find(environ)
         if found is None:
-            raise EncryptionKeyMissing(f"encryption is already on and no passphrase is available: {vault.KEY_HINT}")
+            raise EncryptionKeyMissing(_("encryption is already on and no passphrase is available: {key_hint}", key_hint=vault.key_hint()))
         return vault.unlock(state, found), found.source, False
     passphrase, new_key = _choose_passphrase(environ)
     state, cipher = vault.new_state(passphrase.value)
@@ -273,7 +276,7 @@ def _start(root: Path, environ: Mapping[str, str] | None) -> tuple[crypt.Cipher,
         vault.unlock(vault.read_state(root), passphrase)  # the file on disk must open with what we hold
     except KswapError:
         vault.state_path(root).unlink(missing_ok=True)
-        raise EncryptionError("the new encryption state did not read back; nothing was changed") from None
+        raise EncryptionError(_("the new encryption state did not read back; nothing was changed")) from None
     return cipher, passphrase.source, new_key
 
 
@@ -295,7 +298,7 @@ def disable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
         return Change(False, 0, 0, None, False, _counts(root))
     found = keysource.find(environ)
     if found is None:
-        raise EncryptionKeyMissing(f"cannot turn encryption off without the passphrase: {vault.KEY_HINT}")
+        raise EncryptionKeyMissing(_("cannot turn encryption off without the passphrase: {key_hint}", key_hint=vault.key_hint()))
     crypt.require_backend()
     with FileLock(root / LOCK_NAME):
         cipher = vault.unlock(state, found)
@@ -321,32 +324,35 @@ def status_to_json(result: Status) -> dict[str, Any]:
 
 def _key_line(result: Status) -> str:
     if result.key_source is None:
-        return "none found (set KSWAP_PASSPHRASE or unlock the desktop keyring)"
-    verdict = {True: "opens the data", False: "DOES NOT open the data", None: "not checked"}[result.key_ok]
-    return f"{result.key_source}, {verdict}"
+        return _("none found (set KSWAP_PASSPHRASE or unlock the desktop keyring)")
+    verdict = {True: _("opens the data"), False: _("DOES NOT open the data"), None: _("not checked")}[result.key_ok]
+    return _("{source}, {verdict}", source=result.key_source, verdict=verdict)
 
 
 def format_status(result: Status) -> str:
-    lines = [f"Encryption at rest: {'on' if result.enabled else 'off'}",
-             f"Backend (cryptography): {'installed' if result.backend else 'missing, install kiro-swap[encryption]'}",
-             f"Passphrase: {_key_line(result)}"]
-    lines += [f"{name}: {c.sealed} sealed, {c.plain} plain" for name, c in result.files.items()]
-    lines.append(f"Run profiles whose database holds a plain login: {result.profiles_with_login}")
-    lines.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
+    lines = [_("Encryption at rest: on") if result.enabled else _("Encryption at rest: off"),
+             _("Backend (cryptography): installed") if result.backend else _("Backend (cryptography): missing, install kiro-swap[encryption]"),
+             _("Passphrase: {key_line}", key_line=_key_line(result))]
+    lines += [_("{name}: {sealed} sealed, {plain} plain", name=name, sealed=c.sealed, plain=c.plain) for name, c in result.files.items()]
+    lines.append(_("Run profiles whose database holds a plain login: {profiles_with_login}", profiles_with_login=result.profiles_with_login))
+    lines.append(_("Never encrypted: the kiro-cli database, sequence.json (no tokens)"))
     return "\n".join(lines)
 
 
 def format_change(result: Change) -> str:
-    head = ("Encryption is on: " if result.enabled else "Encryption is off: ") + f"{result.changed} file(s) " + \
-           ("sealed" if result.enabled else "opened") + f", {result.already} already were"
+    head = (_("Encryption is on: {changed} file(s) sealed, {already} already were", changed=result.changed, already=result.already)
+            if result.enabled else
+            _("Encryption is off: {changed} file(s) opened, {already} already were", changed=result.changed, already=result.already))
     notes = [head]
     if result.new_key:
-        notes.append("A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these logins "
-                     "(you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap account default` shows it")
+        notes.append(_("A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these "
+                       "logins (you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap "
+                       "account default` shows it"))
     if result.profiles:
-        notes.append(f"{result.profiles} `kswap run` profile(s): the login was taken out of the profile's database (it is in the sealed slot; the next run puts it back)")
+        notes.append(_("{profiles} `kswap run` profile(s): the login was taken out of the profile's database (it is in "
+                       "the sealed slot; the next run puts it back)", profiles=result.profiles))
     notes += result.notes
     if result.enabled:
-        notes.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
+        notes.append(_("Never encrypted: the kiro-cli database, sequence.json (no tokens)"))
     return "\n".join(notes)
 

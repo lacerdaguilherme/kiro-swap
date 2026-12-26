@@ -23,6 +23,7 @@ from .fsutil import atomic_write_json, ensure_dir
 from .idefiles import IdeLogin
 from .models import normalize_alias
 from .store import UNCLAIMED_CAP, UnclaimedStash
+from .i18n import _
 
 SCHEMA_VERSION = 1
 SEQUENCE_NAME = "sequence.json"
@@ -80,27 +81,27 @@ def _account_to_json(account: IdeAccount) -> dict[str, Any]:
 
 
 def _account_from_json(number: int, entry: Any) -> IdeAccount:
-    where = f"{SEQUENCE_NAME} IDE account {number}"
+    where = _("{sequence_name} IDE account {number}", sequence_name=SEQUENCE_NAME, number=number)
     if not isinstance(entry, dict):
-        raise StoreError(f"{where}: must be an object")
+        raise StoreError(_("{where}: must be an object", where=where))
     values: dict[str, Any] = {"number": number}
     for key in ("id", "added"):
         if not isinstance(entry.get(key), str):
-            raise StoreError(f"{where}: field {key!r} must be text")
+            raise StoreError(_("{where}: field {key!r} must be text", where=where, key=key))
         values[key] = entry[key]
     if not _ID_RE.fullmatch(values["id"]):
-        raise StoreError(f"{where}: id must be 8 lowercase hex characters")
+        raise StoreError(_("{where}: id must be 8 lowercase hex characters", where=where))
     for key, attr in _NULLABLE_TEXT:
         if entry.get(key) is not None and not isinstance(entry[key], str):
-            raise StoreError(f"{where}: field {key!r} must be text or null")
+            raise StoreError(_("{where}: field {key!r} must be text or null", where=where, key=key))
         values[attr] = entry.get(key)
     if "alias" in entry:
         try:
             values["alias"] = normalize_alias(entry["alias"]) if isinstance(entry["alias"], str) else None
         except ValidationError as exc:
-            raise StoreError(f"{where}: invalid alias: {exc}") from exc
+            raise StoreError(_("{where}: invalid alias: {exc}", where=where, exc=exc)) from exc
         if values["alias"] is None:
-            raise StoreError(f"{where}: alias must be text")
+            raise StoreError(_("{where}: alias must be text", where=where))
     return IdeAccount(**values)
 
 
@@ -108,34 +109,36 @@ def _check(roster: IdeRoster) -> None:
     """sequence, accounts, active, slot ids and aliases must agree."""
     keys = set(roster.accounts)
     if len(set(roster.sequence)) != len(roster.sequence) or set(roster.sequence) != keys:
-        raise StoreError(f"{SEQUENCE_NAME}: sequence {list(roster.sequence)} does not match the IDE accounts {sorted(keys)}")
+        raise StoreError(_("{sequence_name}: sequence {sequence} does not match the IDE accounts {keys}",
+                           sequence_name=SEQUENCE_NAME, sequence=list(roster.sequence), keys=sorted(keys)))
     if roster.active is not None and roster.active not in keys:
-        raise StoreError(f"{SEQUENCE_NAME}: activeAccountNumber {roster.active} is not an IDE account")
+        raise StoreError(_("{sequence_name}: activeAccountNumber {active} is not an IDE account", sequence_name=SEQUENCE_NAME, active=roster.active))
     if any(a.number != n for n, a in roster.accounts.items()):
-        raise StoreError(f"{SEQUENCE_NAME}: an IDE account is stored under another number")
+        raise StoreError(_("{sequence_name}: an IDE account is stored under another number", sequence_name=SEQUENCE_NAME))
     ids = [a.id for a in roster.accounts.values()]
     if len(set(ids)) != len(ids):
-        raise StoreError(f"{SEQUENCE_NAME}: two IDE accounts share one slot id")
+        raise StoreError(_("{sequence_name}: two IDE accounts share one slot id", sequence_name=SEQUENCE_NAME))
     aliases = [a.alias for a in roster.accounts.values() if a.alias is not None]
     if len(set(aliases)) != len(aliases):
-        raise StoreError(f"{SEQUENCE_NAME}: two IDE accounts share one alias")
+        raise StoreError(_("{sequence_name}: two IDE accounts share one alias", sequence_name=SEQUENCE_NAME))
 
 
 def _roster_from_json(raw: Any) -> IdeRoster:
     if not isinstance(raw, dict):
-        raise StoreError(f"{SEQUENCE_NAME}: must be a JSON object")
+        raise StoreError(_("{sequence_name}: must be a JSON object", sequence_name=SEQUENCE_NAME))
     version, entries = raw.get("schemaVersion"), raw.get("accounts")
     if not _is_int(version) or version != SCHEMA_VERSION:
-        raise StoreError(f"{SEQUENCE_NAME}: unsupported schemaVersion {version!r} (this kswap reads {SCHEMA_VERSION})")
+        raise StoreError(_("{sequence_name}: unsupported schemaVersion {version!r} (this kswap reads {schema_version})",
+                           sequence_name=SEQUENCE_NAME, version=version, schema_version=SCHEMA_VERSION))
     sequence, active = raw.get("sequence"), raw.get("activeAccountNumber")
     if not isinstance(entries, dict) or not isinstance(sequence, list) or not all(_is_int(n) for n in sequence):
-        raise StoreError(f"{SEQUENCE_NAME}: 'accounts' must be an object and 'sequence' a list of numbers")
+        raise StoreError(_("{sequence_name}: 'accounts' must be an object and 'sequence' a list of numbers", sequence_name=SEQUENCE_NAME))
     if active is not None and not _is_int(active):
-        raise StoreError(f"{SEQUENCE_NAME}: activeAccountNumber must be a number or null")
+        raise StoreError(_("{sequence_name}: activeAccountNumber must be a number or null", sequence_name=SEQUENCE_NAME))
     accounts = {}
     for key, entry in entries.items():
         if not _DIGITS_RE.fullmatch(key) or str(int(key)) != key:
-            raise StoreError(f"{SEQUENCE_NAME}: account key {key!r} is not a plain number")
+            raise StoreError(_("{sequence_name}: account key {key!r} is not a plain number", sequence_name=SEQUENCE_NAME, key=key))
         accounts[int(key)] = _account_from_json(int(key), entry)
     roster = IdeRoster(active, tuple(sequence), accounts)
     _check(roster)
@@ -152,10 +155,10 @@ def _roster_to_json(roster: IdeRoster) -> dict[str, Any]:
 
 def _login_from_json(raw: Any, where: str) -> IdeLogin:
     if not isinstance(raw, dict) or raw.get("schemaVersion") != SCHEMA_VERSION or not _is_int(raw.get("schemaVersion")):
-        raise StoreError(f"{where}: not an IDE slot of this version")
+        raise StoreError(_("{where}: not an IDE slot of this version", where=where))
     files = raw.get("files")
     if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, dict) for k, v in files.items()):
-        raise StoreError(f"{where}: 'files' must map file names to objects")
+        raise StoreError(_("{where}: 'files' must map file names to objects", where=where))
     return IdeLogin(files)
 
 
@@ -170,7 +173,7 @@ def _load_json(path: Path, vault_root: Path) -> Any:
     except FileNotFoundError:
         raise
     except (OSError, ValueError, ValidationError) as exc:
-        raise StoreError(f"cannot read {path}: {exc}") from exc
+        raise StoreError(_("cannot read {path}: {exc}", path=path, exc=exc)) from exc
 
 
 class IdeStore:
@@ -190,7 +193,7 @@ class IdeStore:
 
     def _slot_path(self, slot_id: str, *, folder: str = CREDENTIALS_DIR) -> Path:
         if not isinstance(slot_id, str) or not _ID_RE.fullmatch(slot_id):
-            raise StoreError("slot id must be 8 lowercase hex characters")
+            raise StoreError(_("slot id must be 8 lowercase hex characters"))
         return self.root / folder / f"{slot_id}.json"
 
     # roster
@@ -218,19 +221,20 @@ class IdeStore:
         if _DIGITS_RE.fullmatch(target):
             account = roster.accounts.get(int(target)) if len(target) <= MAX_TARGET_DIGITS else None
             if account is None:
-                raise ConfigError(f"no IDE account number {target[:MAX_TARGET_DIGITS]}{'...' if len(target) > MAX_TARGET_DIGITS else ''}")
+                shown = target[:MAX_TARGET_DIGITS] + ("..." if len(target) > MAX_TARGET_DIGITS else "")
+                raise ConfigError(_("no IDE account number {target}", target=shown))
             return account
         for number in roster.sequence:
             if roster.accounts[number].alias == target.lower():
                 return roster.accounts[number]
-        raise ConfigError(f"no IDE account matches {target!r}")
+        raise ConfigError(_("no IDE account matches {target!r}", target=target))
 
     def with_alias(self, roster: IdeRoster, number: int, alias: str | None) -> IdeRoster:
         """A new roster with `alias` on the account (None clears it); an alias is unique."""
         new = None if alias is None else normalize_alias(alias)
         for other in roster.accounts.values():
             if new is not None and other.number != number and other.alias == new:
-                raise ConfigError(f"alias {new!r} is already used by IDE account {other.number}")
+                raise ConfigError(_("alias {new!r} is already used by IDE account {number}", new=new, number=other.number))
         return replace(roster, accounts={**roster.accounts, number: replace(roster.accounts[number], alias=new)})
 
     # slots
@@ -247,10 +251,10 @@ class IdeStore:
         try:
             login = _login_from_json(_load_json(path, self.vault_root), path.name)
         except FileNotFoundError:
-            raise StoreError(f"slot file {path.name} of IDE account {account.number} is missing") from None
+            raise StoreError(_("slot file {name} of IDE account {number} is missing", name=path.name, number=account.number)) from None
         if login.is_empty or (account.proof is not None and login.proof != account.proof):
-            raise StoreError(f"slot file {path.name} of IDE account {account.number} does not hold that account's login; "
-                             f"repair it with `kswap ide add --slot {account.number}` while logged in to it")
+            raise StoreError(_("slot file {name} of IDE account {number} does not hold that account's login; repair it with "
+                               "`kswap ide add --slot {number}` while logged in to it", name=path.name, number=account.number))
         return login
 
     def write_slot(self, account_id: str, login: IdeLogin) -> None:
@@ -285,7 +289,7 @@ class IdeStore:
             except (OSError, ValueError, ValidationError):
                 saved = ""
             found.append((saved if isinstance(saved, str) else "", path.name, path))
-        return [path for _, _, path in sorted(found)]
+        return [path for _stamp, _name, path in sorted(found)]
 
     def _prune_unclaimed(self) -> tuple[str, ...]:
         gone = self._unclaimed_paths()[:-UNCLAIMED_CAP]
@@ -296,4 +300,4 @@ class IdeStore:
     def unclaimed_count(self) -> int:
         """Counted by file, so it works without the passphrase."""
         folder = self.root / UNCLAIMED_DIR
-        return sum(1 for _ in folder.glob("*.json")) if folder.is_dir() else 0
+        return sum(1 for _entry in folder.glob("*.json")) if folder.is_dir() else 0

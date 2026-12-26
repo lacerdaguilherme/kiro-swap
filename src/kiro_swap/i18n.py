@@ -36,7 +36,7 @@ def N_(msgid: str) -> str:
 
 def _(msgid: str, **params: object) -> str:
     """`msgid` in the current language; with keyword arguments, its `{name}` placeholders are filled in."""
-    text = _translation.gettext(msgid)
+    text = _translation.gettext(msgid) if msgid else msgid  # gettext("") would return the catalog header
     return text.format(**params) if params else text
 
 
@@ -77,3 +77,11 @@ def use(language: str) -> str:
 
 def current() -> str:
     return _current
+
+
+_YES_ANSWERS = {ENGLISH: ("y", "yes"), BRAZILIAN: ("y", "yes", "s", "sim")}  # what a [y/N] (or [s/N]) question takes as a yes
+
+
+def is_yes(answer: str) -> bool:
+    """True when `answer` to a confirmation question means yes, in the language in use (anything else is no)."""
+    return answer.strip().lower() in _YES_ANSWERS[_current]

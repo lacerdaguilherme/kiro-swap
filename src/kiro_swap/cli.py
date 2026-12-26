@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import completion, encryption, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
+from . import completion, encryption, i18n, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
 from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, ide_verb, parse, validate
 from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
@@ -25,6 +25,7 @@ from .idestore import IdeStore
 from .store import UNCLAIMED_CAP, Store
 from .textsafe import printable
 from .usage import UsageCache
+from .i18n import _
 
 ENV_ALLOW_ROOT = "KSWAP_ALLOW_ROOT"
 CONTAINER_MARKERS = ("/.dockerenv", "/run/.containerenv")
@@ -40,7 +41,7 @@ def _out(text: str) -> None:
 
 
 def _warn(message: str) -> None:
-    print(f"warning: {printable(message, keep_newlines=True)}", file=sys.stderr)
+    print(_("warning: {message}", message=printable(message, keep_newlines=True)), file=sys.stderr)
 
 
 def _store() -> Store:
@@ -63,7 +64,7 @@ def _usage_cache() -> UsageCache:
 def _ask_user(prompt: str) -> bool:
     """A [y/N] question on stderr; end of input is a no."""
     print(printable(prompt, keep_newlines=True), end=" ", file=sys.stderr, flush=True)
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    return i18n.is_yes(sys.stdin.readline())
 
 
 def _confirm(yes: bool = False) -> Callable[[str], bool] | None:
@@ -83,7 +84,7 @@ def _color() -> bool:
 
 
 def _label(account) -> str:
-    return printable(f"account {account.number} ({account.email})")
+    return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
 
 # --- handlers -------------------------------------------------------------------------------------------------
@@ -94,7 +95,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
     result = listing.list_accounts(store, store.load(), cli, env, _usage_cache(), ttl_seconds=_ttl(),
                                    refresh=args.refresh, usable_first=args.usable_first)
     if result.unmanaged:
-        _warn("the live kiro-cli login is not managed by kswap; run `kswap add` to save it")
+        _warn(_("the live kiro-cli login is not managed by kswap; run `kswap add` to save it"))
     _json_or(args, lambda: json_output.list_to_json(result), lambda: printer.format_list(result, color=_color()))
     return EXIT_OK
 
@@ -182,14 +183,14 @@ def _cmd_watch(args: argparse.Namespace) -> int:
 def _roster_account(store: Store, target: str):
     roster = store.load()
     if not roster.accounts:
-        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+        raise ConfigError(_("No accounts are managed yet; run `kswap add` first"))
     return roster, store.resolve(roster, target)
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
     store = _store()
     if args.operands:
-        _, account = _roster_account(store, args.operands[0])
+        _roster, account = _roster_account(store, args.operands[0])
     else:
         account = _mapped_account(store, os.getcwd())
     result = runs.run_account(store, account, args.passthrough, cli=kirocli.locate_kiro_cli(), base_env=os.environ)
@@ -199,7 +200,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_exec(args: argparse.Namespace) -> int:
-    cli, _ = _kiro()
+    cli, _env = _kiro()
     ctx = retry.ExecContext(_store(), cli, os.environ, _usage_cache(), _ttl(), backups=settings.backup_options(),
                             strategy=args.strategy or retry.DEFAULT_STRATEGY)
     return retry.exec_with_retry(ctx, args.passthrough)
@@ -219,9 +220,10 @@ def _mapped_account(store: Store, directory: str):
     roster = store.load()
     account = pathmap.account_by_id(roster, hit[1]) if hit else None
     if hit is None:
-        raise ValidationError("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map ACCOUNT`")
+        raise ValidationError(_("no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map "
+                                "ACCOUNT`"))
     if account is None:
-        raise ValidationError(f"{printable(hit[0])} is mapped to an account that was removed; run `kswap unmap` there")
+        raise ValidationError(_("{hit} is mapped to an account that was removed; run `kswap unmap` there", hit=printable(hit[0])))
     return account
 
 
@@ -232,27 +234,27 @@ def _cmd_map(args: argparse.Namespace) -> int:
         maps = pathmap.load()
         for directory, account_id in maps.items():
             account = pathmap.account_by_id(roster, account_id)
-            who = f"{account.number}  {account.email}" if account else "(removed account)"
+            who = f"{account.number}  {account.email}" if account else _("(removed account)")
             _out(printable(f"{directory}  ->  {who}"))
         if not maps:
-            _out("No directories are mapped.")
+            _out(_("No directories are mapped."))
         return EXIT_OK
-    _, account = _roster_account(store, args.operands[0])
+    _roster, account = _roster_account(store, args.operands[0])
     directory = pathmap.add(args.operands[1] if len(args.operands) > 1 else os.getcwd(), account)
-    _out(printable(f"Mapped {directory} to {_label(account)}"))
+    _out(printable(_("Mapped {directory} to {label}", directory=directory, label=_label(account))))
     return EXIT_OK
 
 
 def _cmd_unmap(args: argparse.Namespace) -> int:
     directory = pathmap.remove(args.operands[0] if args.operands else os.getcwd())
-    _out("This directory was not mapped." if directory is None else printable(f"Unmapped {directory}"))
+    _out(_("This directory was not mapped.") if directory is None else printable(_("Unmapped {directory}", directory=directory)))
     return EXIT_OK
 
 
 def _cmd_add(args: argparse.Namespace) -> int:
     cli, env = _kiro()
     account = accounts.add_account(_store(), cli, env, slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
-    _out(f"Saved {_label(account)}")
+    _out(_("Saved {label}", label=_label(account)))
     return EXIT_OK
 
 
@@ -267,29 +269,30 @@ def _cmd_login(args: argparse.Namespace) -> int:
     )
     for message in result.warnings:
         _warn(message)
-    _out(f"{'Added' if result.created else 'Updated'} {_label(result.account)}")
+    _out(_("Added {label}", label=_label(result.account)) if result.created else _("Updated {label}", label=_label(result.account)))
     return EXIT_OK
 
 
 def _needs_force_active(prompt: str) -> bool:
-    raise ValidationError(f"{prompt}\nThis is the login kiro-cli is using now; --yes does not cover it. Add --force-active to remove it anyway")
+    raise ValidationError(_("{prompt}\nThis is the login kiro-cli is using now; --yes does not cover it. Add --force-active "
+                            "to remove it anyway", prompt=prompt))
 
 
 def _cmd_remove(args: argparse.Namespace) -> int:
     confirm = _confirm()
     confirm_active = (lambda prompt: True) if args.force_active else (confirm or _needs_force_active)
     account = accounts.remove_account(_store(), args.operands[0], yes=args.yes, confirm=confirm, confirm_active=confirm_active)
-    _out(f"Removed {_label(account)}")
+    _out(_("Removed {label}", label=_label(account)))
     return EXIT_OK
 
 
 def _cmd_disable(args: argparse.Namespace) -> int:
-    _out(f"Disabled {_label(accounts.set_disabled(_store(), args.operands[0], True))}")
+    _out(_("Disabled {label}", label=_label(accounts.set_disabled(_store(), args.operands[0], True))))
     return EXIT_OK
 
 
 def _cmd_enable(args: argparse.Namespace) -> int:
-    _out(f"Enabled {_label(accounts.set_disabled(_store(), args.operands[0], False))}")
+    _out(_("Enabled {label}", label=_label(accounts.set_disabled(_store(), args.operands[0], False))))
     return EXIT_OK
 
 
@@ -307,7 +310,7 @@ def _per_account(args: argparse.Namespace, field: str, setter: Callable, reset) 
             _out(printable(f"{number}  {_field_text(getattr(account, field))}  {account.email}"))
         return EXIT_OK
     if args.unset:
-        _out(f"Reset {field} of {_label(setter(store, operands[0], reset))}")
+        _out(_("Reset {field} of {label}", field=field, label=_label(setter(store, operands[0], reset))))
     elif len(operands) == 1:
         _out(_field_text(getattr(store.resolve(roster, operands[0]), field)))
     else:
@@ -330,13 +333,13 @@ def _cmd_threshold(args: argparse.Namespace) -> int:
 
 def _cmd_swap(args: argparse.Namespace) -> int:
     accounts.swap_accounts(_store(), *args.operands)
-    _out(f"Swapped {args.operands[0]} and {args.operands[1]}")
+    _out(_("Swapped {first} and {second}", first=args.operands[0], second=args.operands[1]))
     return EXIT_OK
 
 
 def _cmd_move(args: argparse.Namespace) -> int:
     accounts.move_account(_store(), *args.operands)
-    _out(f"Moved {args.operands[0]} to slot {args.operands[1]}")
+    _out(_("Moved {account} to slot {slot}", account=args.operands[0], slot=args.operands[1]))
     return EXIT_OK
 
 
@@ -344,12 +347,18 @@ def _setting_text(item: settings.Item) -> str:
     return str(item.value).lower() if isinstance(item.value, bool) else str(item.value)
 
 
+def _setting_line(item: settings.Item) -> str:
+    if item.is_set:
+        return f"{item.key} = {_setting_text(item)}"
+    return _("{key} = {value}  (default)", key=item.key, value=_setting_text(item))
+
+
 def _config_list(args: argparse.Namespace) -> int:
     current = settings.load()
     for key in current.unknown:
-        _warn(f"unrecognized setting {key!r} in {settings.config_path()}")
+        _warn(_("unrecognized setting {key!r} in {config_path}", key=key, config_path=settings.config_path()))
     _json_or(args, lambda: settings.to_json(None),
-             lambda: "\n".join(f"{i.key} = {_setting_text(i)}{'' if i.is_set else '  (default)'}" for i in settings.list_settings()))
+             lambda: "\n".join(_setting_line(i) for i in settings.list_settings()))
     return EXIT_OK
 
 
@@ -374,24 +383,27 @@ def _cmd_export(args: argparse.Namespace) -> int:
     if summary.warning:
         _warn(summary.warning)
     if summary.path is not None:  # on stdout the export itself is the output
-        _out(f"Exported {summary.count} account(s) to {summary.path}" + (" (encrypted; import needs the same passphrase)" if summary.encrypted else ""))
+        shown = {"count": summary.count, "path": summary.path}
+        _out(_("Exported {count} account(s) to {path} (encrypted; import needs the same passphrase)", **shown) if summary.encrypted
+             else _("Exported {count} account(s) to {path}", **shown))
     return EXIT_OK
 
 
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
-        _warn("--force overwrites the slot of an account that already exists")
+        _warn(_("--force overwrites the slot of an account that already exists"))
     source = args.operands[0]
     text = transfer.read_stdin(sys.stdin) if source == transfer.STDOUT else None
     summary = transfer.import_accounts(_store(), None if text is not None else Path(source), force=args.force,
                                        prune_unclaimed=args.prune_unclaimed, text=text, cache=_usage_cache())
     if summary.kept:
-        _warn(f"the login each replaced slot held is kept under `kswap unclaimed` ({', '.join(summary.kept)})")
+        _warn(_("the login each replaced slot held is kept under `kswap unclaimed` ({items})", items=', '.join(summary.kept)))
     for gone in summary.pruned:
-        _warn(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}")
-    _out(f"Imported: added {list(summary.added)}, updated {list(summary.updated)}, skipped {list(summary.skipped)}")
+        _warn(_("unclaimed login {gone} was dropped to keep {unclaimed_cap}", gone=gone, unclaimed_cap=UNCLAIMED_CAP))
+    _out(_("Imported: added {added}, updated {updated}, skipped {skipped}",
+           added=list(summary.added), updated=list(summary.updated), skipped=list(summary.skipped)))
     if summary.settings or summary.readings:
-        _out(f"From a full export: settings {list(summary.settings)}, credit readings adopted {summary.readings}")
+        _out(_("From a full export: settings {settings}, credit readings adopted {readings}", settings=list(summary.settings), readings=summary.readings))
     return EXIT_OK
 
 
@@ -399,11 +411,11 @@ def _cmd_unclaimed(args: argparse.Namespace) -> int:
     store = _store()
     if args.purge_id is not None:
         maintenance.unclaimed_purge(store, args.purge_id)
-        _out(printable(f"Removed unclaimed login {args.purge_id}"))
+        _out(printable(_("Removed unclaimed login {purge_id}", purge_id=args.purge_id)))
         return EXIT_OK
     rows = maintenance.unclaimed_list(store)
     if not rows:
-        _out("No unclaimed logins.")
+        _out(_("No unclaimed logins."))
     for row in rows:
         _out(printable(f"{row['id']}  {row.get('savedAt') or '-'}  {row.get('fingerprint') or '-'}  {','.join(row.get('tokenTypes', [])) or '-'}"))
     return EXIT_OK
@@ -412,9 +424,9 @@ def _cmd_unclaimed(args: argparse.Namespace) -> int:
 def _cmd_purge(args: argparse.Namespace) -> int:
     summary = maintenance.purge_all(_store(), yes=args.yes, confirm=_confirm())
     if summary.declined:
-        _out("Cancelled")
+        _out(_("Cancelled"))
     else:
-        _out("Removed: " + (", ".join(summary.removed) or "nothing to remove"))
+        _out(_("Removed: {items}", items=", ".join(summary.removed) or _("nothing to remove")))
     return EXIT_OK
 
 
@@ -428,7 +440,8 @@ def _cmd_encryption(args: argparse.Namespace) -> int:
         result = encryption.status(root)
         _json_or(args, lambda: encryption.status_to_json(result), lambda: encryption.format_status(result))
         if not result.healthy:
-            _warn("encryption is on but the stored logins cannot be opened now; set KSWAP_PASSPHRASE or unlock the keyring")
+            _warn(_("encryption is on but the stored logins cannot be opened now; set KSWAP_PASSPHRASE or unlock the "
+                    "keyring"))
         return EXIT_OK if result.healthy else EXIT_ERROR
     _out(encryption.format_change(encryption.enable(root) if verb == "enable" else encryption.disable(root)))
     return EXIT_OK
@@ -451,7 +464,7 @@ def _ide_status(args: argparse.Namespace, rest: list[str]) -> int:
 
 def _ide_add(args: argparse.Namespace, rest: list[str]) -> int:
     account = ide.add_login(IdeStore(paths.ide_root()), paths.ide_cache_dir(), slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
-    _out(f"Saved {ide.label(account)}")
+    _out(_("Saved {label}", label=ide.label(account)))
     return EXIT_OK
 
 
@@ -470,7 +483,7 @@ def _ide_remove(args: argparse.Namespace, rest: list[str]) -> int:
     confirm_active = (lambda prompt: True) if args.force_active else (confirm or _needs_force_active)
     account = ide.remove_account(IdeStore(paths.ide_root()), paths.ide_cache_dir(), rest[0], yes=args.yes, confirm=confirm,
                                  confirm_active=confirm_active)
-    _out(f"Removed {ide.label(account)}")
+    _out(_("Removed {label}", label=ide.label(account)))
     return EXIT_OK
 
 
@@ -505,7 +518,8 @@ def _in_container() -> bool:
 def _refuse_root() -> None:
     """kswap edits login files: as root it would leave them owned by root. Containers are allowed."""
     if os.geteuid() == 0 and not _in_container() and os.environ.get(ENV_ALLOW_ROOT) != "1":
-        raise KswapError(f"Do not run {PROG} as root (unless running in a container; or set {ENV_ALLOW_ROOT}=1)")
+        raise KswapError(_("Do not run {prog} as root (unless running in a container; or set {env_allow_root}=1)",
+                           prog=PROG, env_allow_root=ENV_ALLOW_ROOT))
 
 
 def _message(exc: BaseException) -> str:
@@ -515,7 +529,7 @@ def _message(exc: BaseException) -> str:
         return str(exc)
     if isinstance(exc, OSError) and exc.strerror:
         return f"{exc.strerror}: {exc.filename!r}" if exc.filename else exc.strerror
-    return f"unexpected error ({type(exc).__name__})"
+    return _("unexpected error ({type_name})", type_name=type(exc).__name__)
 
 
 def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> int:
@@ -526,30 +540,60 @@ def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> i
     if args is not None and args.json:
         _out(json_output.dumps(json_output.error_envelope(exc, message)))
     else:
-        print(f"{PROG}: error: {printable(message, keep_newlines=True)}", file=sys.stderr)
+        print(_("{prog}: error: {message}", prog=PROG, message=printable(message, keep_newlines=True)), file=sys.stderr)
     return EXIT_ERROR
 
 
 def _run(args: argparse.Namespace) -> int:
     if args.command is None:
         if not sys.stdout.isatty():
-            raise UsageError(f"no command given; try '{PROG} help'")
+            raise UsageError(_("no command given; try '{prog} help'", prog=PROG))
         if not sys.stdin.isatty():
             return _cmd_help(args)
         args.command = "tui"  # kswap alone on a terminal opens the dashboard
     if args.command not in ROOT_EXEMPT:
         _refuse_root()
         for number in _store().repair_pending():  # a kswap killed mid-write left a slot ahead of the roster
-            _warn(f"repaired account {number}: its saved login had a new registration that sequence.json did not know yet")
+            _warn(_("repaired account {number}: its saved login had a new registration that sequence.json did not "
+                    "know yet", number=number))
     return HANDLERS[args.command](args)
+
+
+def _configured_language() -> str | None:
+    """The `ui.language` setting; None when it cannot be read (a broken file is reported by the command itself)."""
+    try:
+        return str(settings.load().value("ui.language"))
+    except Exception:  # noqa: BLE001  no settings, no HOME, a bad file: the locale decides
+        return None
+
+
+def _choose_language() -> None:
+    """KSWAP_LANG, then `ui.language`, then the locale (i18n.resolve); the setting is read only when the variable does not decide."""
+    configured = None if i18n.normalize(os.environ.get(i18n.ENV_LANG)) else _configured_language()
+    i18n.use(i18n.resolve(os.environ, configured))
+
+
+def _plain_streams() -> None:
+    """A stream whose encoding cannot show an accent (C locale with PYTHONUTF8=0, LANG=...ISO-8859-1, ASCII) prints `?` instead of failing."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            "\u00e7\u00e3".encode(stream.encoding or "ascii")
+        except (UnicodeEncodeError, LookupError):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None:
+                reconfigure(errors="replace")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one command and return its exit code (0, 1, 2 or 130); never calls sys.exit."""
     raw = list(sys.argv[1:] if argv is None else argv)
     args = None
+    _choose_language()
+    _plain_streams()
     try:
         args, translated = parse(raw)
+        if args.json:
+            i18n.use(i18n.ENGLISH)  # what a script reads is the same in every language
         if args.version:
             _out(f"{PROG} {__version__}")
             return EXIT_OK
@@ -559,13 +603,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             validate(args, translated)
         return _run(args)
     except UsageError as exc:
-        print(f"{PROG}: error: {printable(str(exc), keep_newlines=True)}\nTry '{PROG} help'.", file=sys.stderr)
+        print(_("{prog}: error: {exc}\nTry '{prog} help'.", prog=PROG, exc=printable(str(exc), keep_newlines=True)), file=sys.stderr)
         return EXIT_USAGE
     except accounts.Declined:
-        _out("Cancelled")
+        _out(_("Cancelled"))
         return EXIT_OK
     except KeyboardInterrupt:
-        print("Interrupted", file=sys.stderr)
+        print(_("Interrupted"), file=sys.stderr)
         return EXIT_INTERRUPTED
     except Exception as exc:  # KswapError or a bug: both end the command with exit 1
         return _fail(exc, args, bool(args and args.debug))

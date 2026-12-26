@@ -40,6 +40,7 @@ from .models import Account, AccountRows, normalize_alias
 from .ownership import REGION_KEY, START_URL_KEY, profile_arn, same_account, state_text
 from .store import Roster, Store
 from .textsafe import printable
+from .i18n import _
 
 SCHEMA_VERSION = 1
 SCRATCH_PREFIX = "kswap-login-"
@@ -85,7 +86,7 @@ class LoginResult:
 def _plain(flag: str, value: str) -> str:
     """A flag value that cannot be mistaken for another option or carry control characters."""
     if not value or value != value.strip() or value.startswith("-") or not value.isprintable():
-        raise ValidationError(f"--{flag} needs a plain value (not empty, not starting with '-')")
+        raise ValidationError(_("--{flag} needs a plain value (not empty, not starting with '-')", flag=flag))
     return value
 
 
@@ -100,21 +101,21 @@ def _url_has_region(url: str) -> bool:
 def _provider_args(identity_provider: str | None, region: str | None, social: str | None) -> list[str]:
     args: list[str] = []
     if social is not None and identity_provider is not None:
-        raise ValidationError("--social and --identity-provider cannot be used together")
+        raise ValidationError(_("--social and --identity-provider cannot be used together"))
     if identity_provider is not None:
         url = _plain("identity-provider", identity_provider)
         if not url.startswith("https://"):
-            raise ValidationError("--identity-provider must be an https:// URL")
+            raise ValidationError(_("--identity-provider must be an https:// URL"))
         if region is None and not _url_has_region(url):
             raise ValidationError(
-                "--region is required with --identity-provider when the start URL does not carry a region"
+                _("--region is required with --identity-provider when the start URL does not carry a region")
             )
         args += ["--identity-provider", url]
     if region is not None:
         args += ["--region", _plain("region", region)]
     if social is not None:
         if social not in SOCIAL_PROVIDERS:
-            raise ValidationError(f"--social must be one of: {', '.join(SOCIAL_PROVIDERS)}")
+            raise ValidationError(_("--social must be one of: {items}", items=', '.join(SOCIAL_PROVIDERS)))
         args += ["--social", social]
     return args
 
@@ -219,9 +220,9 @@ def _inherit_terminal(timeout: float | None, cwd: Path) -> InteractiveRunner:
         try:
             return subprocess.run(list(argv), env=dict(env), cwd=cwd, timeout=timeout, check=False).returncode
         except subprocess.TimeoutExpired:
-            raise KiroCliError(f"kiro-cli login timed out after {timeout:g}s") from None
+            raise KiroCliError(_("kiro-cli login timed out after {timeout:g}s", timeout=timeout)) from None
         except OSError as exc:
-            raise KiroCliError(f"cannot run kiro-cli login: {exc.strerror or exc}") from None
+            raise KiroCliError(_("cannot run kiro-cli login: {strerror}", strerror=exc.strerror or exc)) from None
 
     return run
 
@@ -231,17 +232,17 @@ def _capture(profile: Path, argv: Sequence[str], cli: Path, env: Mapping[str, st
     profile_env = clean_env(env, xdg_data_home=profile)
     code = runner(argv, profile_env)
     if code != 0:
-        raise KiroCliError(f"kiro-cli login exited with code {code}; nothing was saved")
+        raise KiroCliError(_("kiro-cli login exited with code {code}; nothing was saved", code=code))
     db = profile / _PROFILE_DB
     rows = kirodb.read_account_rows(db) if db.is_file() else AccountRows()
     token_type = rows.token_type  # None: no login; two types: MixedTokenTypes
     if token_type is None:
-        raise KiroCliError("kiro-cli login did not finish: no login was created; nothing was saved")
+        raise KiroCliError(_("kiro-cli login did not finish: no login was created; nothing was saved"))
     kirodb.validate_rows(rows)
     who = whoami(cli, profile_env)
     if not who.email:
         raise ValidationError(
-            "kiro-cli whoami gave no e-mail for the new login (no network?); nothing was saved, try again online"
+            _("kiro-cli whoami gave no e-mail for the new login (no network?); nothing was saved, try again online")
         )
     ident = Identity(
         email=who.email,
@@ -279,10 +280,11 @@ def _checked_slot(roster: Roster, target: Account, ident: Identity) -> Account:
     """Under the lock: the target is still the same slot and the login that came back is its account."""
     current = roster.accounts.get(target.number)
     if current is None or current.id != target.id:
-        raise ConfigError(f"account {target.number} changed while logging in; nothing was changed, run login again")
+        raise ConfigError(_("account {number} changed while logging in; nothing was changed, run login again", number=target.number))
     if not same_account(current, fingerprint=ident.fingerprint, email=ident.email, start_url=ident.start_url):
         raise ConfigError(
-            f"kiro-cli logged in a different account ({printable(ident.email)}) than slot {current.number}; nothing was changed"
+            _("kiro-cli logged in a different account ({email}) than slot {number}; nothing was changed",
+              email=printable(ident.email), number=current.number)
         )
     return current
 
@@ -342,8 +344,8 @@ def _login_in_profile(
         finally:
             removed = _remove_profile(profile)
             if failed and not removed:
-                print(f"kswap: could not remove the temporary login profile {profile}; delete it by hand", file=sys.stderr)
-    note = () if removed else (f"could not remove the temporary profile {profile}; delete it by hand",)
+                print(_("kswap: could not remove the temporary login profile {profile}; delete it by hand", profile=profile), file=sys.stderr)
+    note = () if removed else (_("could not remove the temporary profile {profile}; delete it by hand", profile=profile),)
     return LoginResult(account=account, created=created, warnings=note)
 
 

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from .exceptions import EncryptionError
+from .i18n import _
 
 ENV_PASSPHRASE = "KSWAP_PASSPHRASE"
 KEYRING_ATTRIBUTES = ("service", "kiro-swap", "account", "default")
@@ -57,10 +58,11 @@ def keyring_store(secret: str) -> None:
     """Keep `secret` in the keyring (EncryptionError when that is not possible)."""
     tool = keyring_tool()
     if tool is None:
-        raise EncryptionError("no keyring tool: install libsecret's `secret-tool` or set KSWAP_PASSPHRASE")
+        raise EncryptionError(_("no keyring tool: install libsecret's `secret-tool` or set KSWAP_PASSPHRASE"))
     result = _run(tool, ["store", f"--label={KEYRING_LABEL}", *KEYRING_ATTRIBUTES], secret)
     if result is None or result.returncode != 0:
-        raise EncryptionError("the desktop keyring did not accept the passphrase (is a keyring unlocked?); set KSWAP_PASSPHRASE instead")
+        raise EncryptionError(_("the desktop keyring did not accept the passphrase (is a keyring unlocked?); set "
+                                "KSWAP_PASSPHRASE instead"))
 
 
 def find(environ: Mapping[str, str] | None = None) -> Passphrase | None:
@@ -77,5 +79,5 @@ def create_in_keyring() -> Passphrase:
     secret = secrets.token_urlsafe(32)
     keyring_store(secret)
     if keyring_lookup() != secret:
-        raise EncryptionError("the keyring did not return the passphrase it was given; set KSWAP_PASSPHRASE instead")
+        raise EncryptionError(_("the keyring did not return the passphrase it was given; set KSWAP_PASSPHRASE instead"))
     return Passphrase(secret, SOURCE_KEYRING)

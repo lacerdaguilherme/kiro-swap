@@ -124,7 +124,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
-| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `backups.mode`, `backups.maxAgeDays`, `autoswitch.threshold` |
+| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `backups.mode`, `backups.maxAgeDays`, `autoswitch.threshold`, `ui.language` |
 | `encryption enable\|disable\|status` | **Optional** encryption at rest of the saved logins: [see below](#optional-encryption-at-rest) (`status --json`) |
 | `export` / `import` | Move accounts between machines. `import --force` keeps a copy of each overwritten login in `unclaimed` (at most 5); it refuses when that would delete older copies, unless you add `--prune-unclaimed` |
 | `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
@@ -134,6 +134,18 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 `ACCOUNT` is a number, an alias or an e-mail. The cswap spellings `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` and `--remove-account N` also work.
 
 kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`, `profiles/` and `maps.json` (for `run`).
+
+## Language
+
+kswap speaks English and Brazilian Portuguese (`pt_BR`): the help, the tables, the questions, the warnings and the errors. The language is chosen, in this order, by:
+
+1. the `KSWAP_LANG` variable (`en`, `pt_BR` or `auto`);
+2. the setting `ui.language` (`auto`, the default, `en` or `pt_BR`): `kswap config set ui.language pt_BR`;
+3. the locale: `LC_ALL`, then `LC_MESSAGES`, then `LANG` (`pt_BR.UTF-8`, `pt_PT`, `pt` read as Portuguese; `C`, `POSIX` and any other language as English).
+
+`auto` means "ask the next one". **A script never sees a difference:** the `--json` documents and the exit codes are the same in every language, and with `--json` the messages (the error envelope, and the warnings on stderr) stay in English. In Portuguese a question reads `[s/N]` and takes `s`, `sim`, `y` or `yes`; in English only `y` or `yes` are a yes. The commands, flags, settings and `--json` field names are never translated.
+
+The messages are English texts in the code (`_("...")`, with named placeholders such as `{label}`) and a gettext catalog, `src/kiro_swap/locales/pt_BR/LC_MESSAGES/kswap.po`, with its compiled `.mo` committed next to it (Python's `gettext`, nothing to install). `python tools/compile_messages.py` rebuilds the `.mo` without needing `msgfmt`; `--update` adds the new texts to the `.po` and `--check` lists what is missing. A test fails when the `.mo` is out of date, when a marked text has no translation, or when a translation changes a placeholder. A terminal that cannot show an accent (an ASCII locale) gets `?` in its place instead of an error.
 
 ## Optional: encryption at rest
 

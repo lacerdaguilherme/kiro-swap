@@ -33,6 +33,7 @@ from .models import Account, Usage, normalize_threshold
 from .store import Roster, Store
 from .textsafe import printable
 from .usage import UsageCache, parse_timestamp, used_percent
+from .i18n import _
 
 SCHEMA_VERSION = 1
 STRATEGIES = ("best", "next-available")
@@ -134,7 +135,7 @@ def _ref(account: Account | None) -> dict[str, Any] | None:
 
 
 def _label(account: Account) -> str:
-    return printable(f"account {account.number} ({account.email})")
+    return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
 
 def options_from(
@@ -156,9 +157,9 @@ def _seconds(flag: str, text: str, low: float) -> float:
     try:
         value = float(text)
     except ValueError:
-        raise ValidationError(f"{flag} must be a number of seconds") from None
+        raise ValidationError(_("{flag} must be a number of seconds", flag=flag)) from None
     if not low <= value <= 31536000:  # also drops nan; a year is far past any sensible wait
-        raise ValidationError(f"{flag} must be between {low:g} and 31536000 seconds")
+        raise ValidationError(_("{flag} must be between {low:g} and 31536000 seconds", flag=flag, low=low))
     return value
 
 
@@ -217,13 +218,13 @@ def _outcome(ctx: Context, opts: Options, action: str, reason: str, message: str
 def _active_account(ctx: Context, opts: Options, roster: Roster) -> Account | Outcome:
     """The managed account that owns the live login, or the Outcome that says why there is none."""
     if not roster.accounts:
-        return _outcome(ctx, opts, ACTION_ERROR, REASON_NO_ACCOUNTS, "No accounts are managed yet; run `kswap add` first")
+        return _outcome(ctx, opts, ACTION_ERROR, REASON_NO_ACCOUNTS, _("No accounts are managed yet; run `kswap add` first"))
     live = listing.read_live(ctx.store, roster)
     if not live.logged_in:
-        return _outcome(ctx, opts, ACTION_ERROR, REASON_NO_LOGIN, live.error or "kiro-cli has no live login")
+        return _outcome(ctx, opts, ACTION_ERROR, REASON_NO_LOGIN, live.error or _("kiro-cli has no live login"))
     if live.owner is None:
         return _outcome(ctx, opts, ACTION_ERROR, REASON_UNMANAGED,
-                        "The live login does not belong to any managed account; run `kswap add` to keep it")
+                        _("The live login does not belong to any managed account; run `kswap add` to keep it"))
     return live.owner
 
 
@@ -256,13 +257,13 @@ def _tick(ctx: Context, opts: Options) -> Outcome:
     percent = used_percent(usages[active.number], now)
     if percent is None:
         return _outcome(ctx, opts, ACTION_ERROR, REASON_NO_USAGE,
-                        f"Could not read the credit of {_label(active)}; nothing was changed", from_=active)
+                        _("Could not read the credit of {label}; nothing was changed", label=_label(active)), from_=active)
     limit = resolve_threshold(active, opts.threshold, ctx.default_threshold)
     fields = {"from_": active, "used_percent": percent, "threshold": limit}
     exhausted = usages[active.number].exhausted is True
     if not exhausted and percent < limit:
         return _outcome(ctx, opts, ACTION_NONE, REASON_BELOW,
-                        f"{_label(active).capitalize()}: {percent:g}% used, limit {limit:g}%; nothing to do", **fields)
+                        _("{label}: {percent:g}% used, limit {limit:g}%; nothing to do", label=_label(active).capitalize(), percent=percent, limit=limit), **fields)
     return _leave(ctx, opts, roster, active, usages, now, exhausted, fields)
 
 
@@ -272,21 +273,22 @@ def _leave(ctx: Context, opts: Options, roster: Roster, active: Account, usages:
     wait = 0.0 if exhausted else _cooldown_left(ctx, opts, now)  # kiro-cli refuses an exhausted account: no waiting
     if wait > 0:
         return _outcome(ctx, opts, ACTION_BLOCKED, REASON_COOLDOWN,
-                        f"{_label(active).capitalize()} is over its limit but the last switch was less than {opts.cooldown:g}s ago; "
-                        f"{wait:.0f}s to go", **fields)
+                        _("{label} is over its limit but the last switch was less than {cooldown:g}s ago; {wait:.0f}s to go", label=_label(active).capitalize(), cooldown=opts.cooldown, wait=wait), **fields)
     busy, pid = runs.holder(active)
     if busy:  # a `kswap run` on the live login (live mode) would find it replaced under it
-        who = f" (PID {pid})" if pid else ""
+        who = _(" (PID {pid})", pid=pid) if pid else ""
         return _outcome(ctx, opts, ACTION_BLOCKED, REASON_BUSY,
-                        f"{_label(active).capitalize()} is over its limit but has a `kswap run` in progress{who}; nothing was changed", **fields)
+                        _("{label} is over its limit but has a `kswap run` in progress{who}; nothing was changed",
+                          label=_label(active).capitalize(), who=who), **fields)
     choice = _choose(ctx, opts, roster, active, usages, now)
     if choice.account is None:
         return _outcome(ctx, opts, ACTION_BLOCKED, choice.reason,
-                        f"{_label(active).capitalize()} is over its limit but there is no account to go to ({choice.reason})", **fields)
+                        _("{label} is over its limit but there is no account to go to ({reason})",
+                          label=_label(active).capitalize(), reason=choice.reason), **fields)
     if opts.dry_run:
         return _outcome(ctx, opts, ACTION_WOULD_SWITCH, reason,
-                        f"Would switch from {_label(active)} to {_label(choice.account)} ({fields['used_percent']:g}% used, "
-                        f"limit {fields['threshold']:g}%) [dry run]", to=choice.account, **fields)
+                        _("Would switch from {old} to {new} ({used:g}% used, limit {limit:g}%) [dry run]",
+                          old=_label(active), new=_label(choice.account), used=fields['used_percent'], limit=fields['threshold']), to=choice.account, **fields)
     return _switch(ctx, opts, active, choice.account, reason, fields)
 
 
@@ -298,7 +300,8 @@ def _switch(ctx: Context, opts: Options, active: Account, target: Account, reaso
         return _outcome(ctx, opts, action, result.reason, result.message, warnings=result.warnings, **fields)
     record_switch(ctx.state_path, ctx.clock(), active, target)
     return _outcome(ctx, opts, ACTION_SWITCHED, reason,
-                    f"Switched from {_label(active)} to {_label(target)} ({fields['used_percent']:g}% used, limit {fields['threshold']:g}%)",
+                    _("Switched from {old} to {new} ({used:g}% used, limit {limit:g}%)",
+                      old=_label(active), new=_label(target), used=fields['used_percent'], limit=fields['threshold']),
                     to=target, warnings=result.warnings, **fields)
 
 

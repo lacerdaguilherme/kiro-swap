@@ -16,6 +16,7 @@ from . import printer
 from .listing import AccountView
 from .models import USAGE_UNAVAILABLE
 from .textsafe import printable
+from .i18n import N_, _
 
 MODE_TUI, MODE_WATCH = "tui", "watch"
 MIN_WIDTH, MIN_HEIGHT = 40, 8
@@ -28,14 +29,17 @@ STYLE_NORMAL, STYLE_ACTIVE, STYLE_BAD, STYLE_DIM, STYLE_HEADER, STYLE_ERROR = "n
 _TUI_KEYS = {"up": UP, "k": UP, "down": DOWN, "j": DOWN, "enter": SWITCH, "r": REFRESH, "d": TOGGLE_DISABLED,
              "a": TOGGLE_AUTO, "w": WATCH, "q": QUIT}
 _WATCH_KEYS = {"r": REFRESH, "q": QUIT, "t": BACK}
-_HEADERS = ("", "#", "Account", "Alias", "Plan", "Credits", "%", "Resets", "Thr", "Notes")
 _ALIGN = "<><<<><<<<"
 _ACCOUNT, _DROP_ORDER, _ACCOUNT_MIN = 2, (4, 3, 7, 8, 5), 12  # the Account column, the columns dropped first, its least width
 _PROBLEMS_MAX = 2
-_KEYS = {
-    MODE_TUI: "up/down j/k move  Enter switch  r refresh  d enable/disable  a auto  w watch  q quit",
-    MODE_WATCH: "r refresh  q quit",
+_KEYS = {  # msgids: `_()` translates them where they are shown
+    MODE_TUI: N_("up/down j/k move  Enter switch  r refresh  d enable/disable  a auto  w watch  q quit"),
+    MODE_WATCH: N_("r refresh  q quit"),
 }
+
+
+def _headers() -> tuple[str, ...]:
+    return ("", "#", _("Account"), _("Alias"), _("Plan"), _("Credits"), "%", _("Resets"), _("Thr"), _("Notes"))
 
 
 @dataclass(frozen=True)
@@ -165,17 +169,18 @@ def fits(width: int, height: int) -> bool:
 
 
 def _title(state: State) -> str:
-    name = "kswap tui" if state.mode == MODE_TUI else "kswap watch" + ("" if state.auto else " (read-only)")
-    return f"{name} | auto {'on' if state.auto else 'off'} | updated {state.updated} | every {state.interval:g}s"
+    name = "kswap tui" if state.mode == MODE_TUI else "kswap watch" + ("" if state.auto else _(" (read-only)"))
+    return _("{name} | auto {state} | updated {updated} | every {interval:g}s",
+             name=name, state=_("on") if state.auto else _("off"), updated=state.updated, interval=state.interval)
 
 
 def _footer(state: State) -> str:
-    return _KEYS[state.mode] + ("  t tui" if state.mode == MODE_WATCH and state.can_return else "")
+    return _(_KEYS[state.mode]) + (_("  t tui") if state.mode == MODE_WATCH and state.can_return else "")
 
 
 def _widths(table: list[list[str]], width: int) -> tuple[list[int], list[int]]:
     """The columns that stay (indexes) and their widths: Account shrinks first, then optional columns go."""
-    keep = list(range(len(_HEADERS)))
+    keep = list(range(len(table[0])))
     widths = {i: max(len(row[i]) for row in table) for i in keep}
 
     def total() -> int:
@@ -194,7 +199,7 @@ def _cell(text: str, width: int, align: str) -> str:
 
 
 def _table(rows: Sequence[Row], width: int) -> tuple[str, list[str]]:
-    table = [list(_HEADERS), *(row.cells() for row in rows)]
+    table = [list(_headers()), *(row.cells() for row in rows)]
     keep, widths = _widths(table, width)
 
     def line(cells: list[str]) -> str:
@@ -212,7 +217,8 @@ def _window(count: int, cursor: int, size: int) -> range:
 def render(state: State, width: int, height: int) -> list[Line]:
     """The frame for a terminal of `width` x `height`, every line clipped to the width."""
     if not fits(width, height):
-        text = f"Terminal too small ({width}x{height}); kswap needs at least {MIN_WIDTH}x{MIN_HEIGHT}"
+        text = _("Terminal too small ({width}x{height}); kswap needs at least {min_width}x{min_height}",
+                 width=width, height=height, min_width=MIN_WIDTH, min_height=MIN_HEIGHT)
         return [Line(text[:width], STYLE_ERROR)]
     problems = [printable(p) for p in state.problems[:_PROBLEMS_MAX]]
     header, body = _table(state.rows, width)

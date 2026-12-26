@@ -8,3 +8,2259 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+
+#: accounts.py
+msgid "Slot {slot} already holds account {email}. Overwrite slot {slot}? [y/N]"
+msgstr "O slot {slot} já guarda a conta {email}. Sobrescrever o slot {slot}? [s/N]"
+
+#: accounts.py
+msgid "account {number} ({email})"
+msgstr "conta {number} ({email})"
+
+#: accounts.py
+msgid ""
+"{prompt}\n"
+"There is no way to ask here; {hint}"
+msgstr ""
+"{prompt}\n"
+"Não há como perguntar aqui; {hint}"
+
+#: accounts.py
+msgid "cancelled; nothing was changed"
+msgstr "cancelado; nada foi alterado"
+
+#: accounts.py
+msgid "there is no live kiro-cli login to add; run `kiro-cli login` first"
+msgstr "não há login ativo do kiro-cli para adicionar; rode `kiro-cli login` antes"
+
+#: accounts.py
+msgid "kiro-cli whoami gave no e-mail for the live login (no network?); nothing was saved, try again online"
+msgstr "o kiro-cli whoami não devolveu e-mail para o login ativo (sem rede?); nada foi salvo, tente de novo com conexão"
+
+#: accounts.py
+msgid "accounts {numbers} both match {email}; remove one with `kswap remove` and run this again"
+msgstr "as contas {numbers} correspondem ao mesmo e-mail {email}; remova uma com `kswap remove` e rode de novo"
+
+#: accounts.py
+msgid "slot {slot} is used by another account and is not overwritten without confirmation"
+msgstr "o slot {slot} é de outra conta e não é sobrescrito sem confirmação"
+
+#: accounts.py
+msgid "slot {slot} changed while waiting for the answer; nothing was changed, run add again"
+msgstr "o slot {slot} mudou enquanto se esperava a resposta; nada foi alterado, rode add de novo"
+
+#: accounts.py
+msgid "the live login changed while adding; nothing was saved, run add again"
+msgstr "o login ativo mudou durante o add; nada foi salvo, rode add de novo"
+
+#: accounts.py
+msgid "slot must be between 1 and {max_slot}"
+msgstr "o slot deve estar entre 1 e {max_slot}"
+
+#: accounts.py
+msgid "Remove {label} and its saved login? [y/N]"
+msgstr "Remover {label} e o login salvo dela? [s/N]"
+
+#: accounts.py
+msgid "Account {number} ({email}) is the login kiro-cli is using right now; this slot may be its only saved copy. Remove it anyway? [y/N]"
+msgstr "A conta {number} ({email}) é o login que o kiro-cli está usando agora; este slot pode ser a única cópia salva. Remover mesmo assim? [s/N]"
+
+#: accounts.py
+msgid "{label} was removed, but cleaning up after it failed: {items}"
+msgstr "{label} foi removida, mas a limpeza que veio depois falhou: {items}"
+
+#: accounts.py
+msgid "{value!r} is not a slot number"
+msgstr "{value!r} não é um número de slot"
+
+#: accounts.py
+msgid "slot must be between 1 and {cap}"
+msgstr "o slot deve estar entre 1 e {cap}"
+
+#: accounts.py
+msgid " and "
+msgstr " e "
+
+#: accounts.py
+msgid "pass --yes to remove without asking"
+msgstr "passe --yes para remover sem perguntar"
+
+#: accounts.py
+msgid "the account is logged in to kiro-cli now; confirm explicitly (--yes does not cover the live login)"
+msgstr "a conta está logada no kiro-cli agora; confirme de forma explícita (--yes não vale para o login ativo)"
+
+#: accounts.py
+msgid "{label} changed while waiting; nothing was removed, run remove again"
+msgstr "{label} mudou durante a espera; nada foi removido, rode remove de novo"
+
+#: accounts.py
+msgid "swap needs two different accounts"
+msgstr "swap precisa de duas contas diferentes"
+
+#: autoswitch.py
+msgid "Switched from {old} to {new} ({used:g}% used, limit {limit:g}%)"
+msgstr "Troca de {old} para {new} ({used:g}% usado, limite {limit:g}%)"
+
+#: autoswitch.py
+msgid "{flag} must be between {low:g} and 31536000 seconds"
+msgstr "{flag} deve estar entre {low:g} e 31536000 segundos"
+
+#: autoswitch.py
+msgid "No accounts are managed yet; run `kswap add` first"
+msgstr "Ainda não há contas gerenciadas; rode `kswap add` primeiro"
+
+#: autoswitch.py
+msgid "The live login does not belong to any managed account; run `kswap add` to keep it"
+msgstr "O login ativo não pertence a nenhuma conta gerenciada; rode `kswap add` para guardá-lo"
+
+#: autoswitch.py
+msgid "Could not read the credit of {label}; nothing was changed"
+msgstr "Não foi possível ler o crédito de {label}; nada foi alterado"
+
+#: autoswitch.py
+msgid "{label}: {percent:g}% used, limit {limit:g}%; nothing to do"
+msgstr "{label}: {percent:g}% usado, limite {limit:g}%; nada a fazer"
+
+#: autoswitch.py
+msgid "{label} is over its limit but the last switch was less than {cooldown:g}s ago; {wait:.0f}s to go"
+msgstr "{label} passou do limite, mas a última troca foi há menos de {cooldown:g}s; faltam {wait:.0f}s"
+
+#: autoswitch.py
+msgid " (PID {pid})"
+msgstr " (PID {pid})"
+
+#: autoswitch.py
+msgid "{label} is over its limit but has a `kswap run` in progress{who}; nothing was changed"
+msgstr "{label} passou do limite, mas tem um `kswap run` em andamento{who}; nada foi alterado"
+
+#: autoswitch.py
+msgid "{label} is over its limit but there is no account to go to ({reason})"
+msgstr "{label} passou do limite, mas não há conta para onde ir ({reason})"
+
+#: autoswitch.py
+msgid "Would switch from {old} to {new} ({used:g}% used, limit {limit:g}%) [dry run]"
+msgstr "Trocaria de {old} para {new} ({used:g}% usado, limite {limit:g}%) [simulação]"
+
+#: autoswitch.py
+msgid "{flag} must be a number of seconds"
+msgstr "{flag} deve ser um número de segundos"
+
+#: autoswitch.py
+msgid "kiro-cli has no live login"
+msgstr "o kiro-cli não tem login ativo"
+
+#: cli.py
+msgid "{key} = {value}  (default)"
+msgstr "{key} = {value}  (padrão)"
+
+#: cli.py
+msgid "unexpected error ({type_name})"
+msgstr "erro inesperado ({type_name})"
+
+#: cli.py
+msgid "warning: {message}"
+msgstr "aviso: {message}"
+
+#: cli.py
+msgid "Saved {label}"
+msgstr "Salvou {label}"
+
+#: cli.py
+msgid ""
+"{prompt}\n"
+"This is the login kiro-cli is using now; --yes does not cover it. Add --force-active to remove it anyway"
+msgstr ""
+"{prompt}\n"
+"Este é o login que o kiro-cli está usando agora; --yes não o cobre. Acrescente --force-active para removê-lo mesmo assim"
+
+#: cli.py
+msgid "Removed {label}"
+msgstr "Removeu {label}"
+
+#: cli.py
+msgid "Disabled {label}"
+msgstr "Desabilitou {label}"
+
+#: cli.py
+msgid "Enabled {label}"
+msgstr "Habilitou {label}"
+
+#: cli.py
+msgid "Swapped {first} and {second}"
+msgstr "Trocou {first} e {second} de lugar"
+
+#: cli.py
+msgid "Moved {account} to slot {slot}"
+msgstr "Moveu {account} para o slot {slot}"
+
+#: cli.py
+msgid "Imported: added {added}, updated {updated}, skipped {skipped}"
+msgstr "Importado: adicionadas {added}, atualizadas {updated}, ignoradas {skipped}"
+
+#: cli.py
+msgid "the live kiro-cli login is not managed by kswap; run `kswap add` to save it"
+msgstr "o login ativo do kiro-cli não é gerenciado pelo kswap; rode `kswap add` para guardá-lo"
+
+#: cli.py
+msgid "no account given and this directory is not mapped; use `kswap run ACCOUNT` or `kswap map ACCOUNT`"
+msgstr "nenhuma conta foi indicada e este diretório não está mapeado; use `kswap run ACCOUNT` ou `kswap map ACCOUNT`"
+
+#: cli.py
+msgid "{hit} is mapped to an account that was removed; run `kswap unmap` there"
+msgstr "{hit} está mapeado para uma conta que foi removida; rode `kswap unmap` ali"
+
+#: cli.py
+msgid "Mapped {directory} to {label}"
+msgstr "Mapeou {directory} para {label}"
+
+#: cli.py
+msgid "This directory was not mapped."
+msgstr "Este diretório não estava mapeado."
+
+#: cli.py
+msgid "Added {label}"
+msgstr "Adicionou {label}"
+
+#: cli.py
+msgid "Updated {label}"
+msgstr "Atualizou {label}"
+
+#: cli.py
+msgid "Reset {field} of {label}"
+msgstr "Zerou {field} de {label}"
+
+#: cli.py
+msgid "unrecognized setting {key!r} in {config_path}"
+msgstr "configuração desconhecida {key!r} em {config_path}"
+
+#: cli.py
+msgid "--force overwrites the slot of an account that already exists"
+msgstr "--force sobrescreve o slot de uma conta que já existe"
+
+#: cli.py
+msgid "the login each replaced slot held is kept under `kswap unclaimed` ({items})"
+msgstr "o login que cada slot substituído guardava foi mantido em `kswap unclaimed` ({items})"
+
+#: cli.py
+msgid "unclaimed login {gone} was dropped to keep {unclaimed_cap}"
+msgstr "o login sem dono {gone} foi descartado para manter só {unclaimed_cap}"
+
+#: cli.py
+msgid "From a full export: settings {settings}, credit readings adopted {readings}"
+msgstr "De uma exportação completa: configurações {settings}, leituras de crédito adotadas {readings}"
+
+#: cli.py
+msgid "No unclaimed logins."
+msgstr "Nenhum login sem dono."
+
+#: cli.py
+msgid "Cancelled"
+msgstr "Cancelado"
+
+#: cli.py
+msgid "Removed: {items}"
+msgstr "Removido: {items}"
+
+#: cli.py
+msgid "Do not run {prog} as root (unless running in a container; or set {env_allow_root}=1)"
+msgstr "Não rode {prog} como root (a menos que seja em um contêiner; ou defina {env_allow_root}=1)"
+
+#: cli.py
+msgid "{prog}: error: {message}"
+msgstr "{prog}: erro: {message}"
+
+#: cli.py
+msgid "(removed account)"
+msgstr "(conta removida)"
+
+#: cli.py
+msgid "No directories are mapped."
+msgstr "Nenhum diretório está mapeado."
+
+#: cli.py
+msgid "Unmapped {directory}"
+msgstr "Desmapeou {directory}"
+
+#: cli.py
+msgid "Exported {count} account(s) to {path} (encrypted; import needs the same passphrase)"
+msgstr "Exportou {count} conta(s) para {path} (criptografado; o import precisa da mesma senha)"
+
+#: cli.py
+msgid "Exported {count} account(s) to {path}"
+msgstr "Exportou {count} conta(s) para {path}"
+
+#: cli.py
+msgid "Removed unclaimed login {purge_id}"
+msgstr "Removeu o login sem dono {purge_id}"
+
+#: cli.py
+msgid "encryption is on but the stored logins cannot be opened now; set KSWAP_PASSPHRASE or unlock the keyring"
+msgstr "a criptografia está ligada, mas os logins guardados não podem ser abertos agora; defina KSWAP_PASSPHRASE ou destrave o chaveiro"
+
+#: cli.py
+msgid "no command given; try '{prog} help'"
+msgstr "nenhum comando informado; tente '{prog} help'"
+
+#: cli.py
+msgid "repaired account {number}: its saved login had a new registration that sequence.json did not know yet"
+msgstr "reparou a conta {number}: o login salvo dela tinha um registro novo que o sequence.json ainda não conhecia"
+
+#: cli.py
+msgid ""
+"{prog}: error: {exc}\n"
+"Try '{prog} help'."
+msgstr ""
+"{prog}: erro: {exc}\n"
+"Tente '{prog} help'."
+
+#: cli.py
+msgid "Interrupted"
+msgstr "Interrompido"
+
+#: cli.py
+msgid "nothing to remove"
+msgstr "nada a remover"
+
+#: cliparse.py
+msgid "ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 130 Ctrl-C."
+msgstr "ACCOUNT é um número, um alias ou um e-mail. Códigos de saída: 0 ok, 1 erro, 2 uso, 130 Ctrl-C."
+
+#: cliparse.py
+msgid "  list (ls)                  accounts, credits and which one is active"
+msgstr "  list (ls)                  contas, créditos e qual delas está ativa"
+
+#: cliparse.py
+msgid "  status                     the live login, its account and kiro-cli facts"
+msgstr "  status                     o login ativo, a conta dele e dados do kiro-cli"
+
+#: cliparse.py
+msgid "  switch [ACCOUNT]           switch the login (no account: rotate, or --strategy)"
+msgstr "  switch [ACCOUNT]           troca o login (sem conta: faz rodízio, ou use --strategy)"
+
+#: cliparse.py
+msgid "  add                        save the live kiro-cli login as an account"
+msgstr "  add                        guarda o login ativo do kiro-cli como uma conta"
+
+#: cliparse.py
+msgid "  login [ACCOUNT]            log in through kiro-cli without touching the live login"
+msgstr "  login [ACCOUNT]            entra pelo kiro-cli sem mexer no login ativo"
+
+#: cliparse.py
+msgid "  remove (rm) ACCOUNT        delete an account and its saved login"
+msgstr "  remove (rm) ACCOUNT        apaga uma conta e o login salvo dela"
+
+#: cliparse.py
+msgid "  disable | enable ACCOUNT   take an account out of, or back into, the rotation"
+msgstr "  disable | enable ACCOUNT   tira uma conta do rodízio, ou a devolve a ele"
+
+#: cliparse.py
+msgid "  alias [ACCOUNT] [NAME]     show, list or set an alias (--unset clears it)"
+msgstr "  alias [ACCOUNT] [NAME]     mostra, lista ou define um alias (--unset apaga)"
+
+#: cliparse.py
+msgid "  priority [ACCOUNT] [TIER]  show, list or set a priority (--unset resets it)"
+msgstr "  priority [ACCOUNT] [TIER]  mostra, lista ou define uma prioridade (--unset restaura)"
+
+#: cliparse.py
+msgid ""
+"  threshold [ACCOUNT] [PCT]  show, list or set the credit % used that makes `auto` leave the account\n"
+"                             (40-99.9; --unset clears it; default: config autoswitch.threshold)"
+msgstr ""
+"  threshold [ACCOUNT] [PCT]  mostra, lista ou define o % de crédito usado que faz o `auto` deixar a conta\n"
+"                             (40-99.9; --unset apaga; padrão: config autoswitch.threshold)"
+
+#: cliparse.py
+msgid ""
+"  auto [--once]              leave the active account when its credit passes the limit (threshold)\n"
+"                             [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]\n"
+"                             [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked"
+msgstr ""
+"  auto [--once]              deixa a conta ativa quando o crédito dela passa do limite (threshold)\n"
+"                             [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]\n"
+"                             [--dry-run] [--json]; --once sai com 0 trocou, 1 erro, 2 nada a fazer, 3 bloqueado"
+
+#: cliparse.py
+msgid ""
+"  tui [--interval S] [--auto]\n"
+"                             a terminal dashboard (the same as `kswap` alone on a terminal): up/down or j/k move,\n"
+"                             Enter switches, r reads again, d disables or enables, a turns auto on or off, w opens\n"
+"                             the watch, q quits; --auto starts with auto on (needs Python's curses module)"
+msgstr ""
+"  tui [--interval S] [--auto]\n"
+"                             um painel no terminal (o mesmo que `kswap` sozinho num terminal): cima/baixo ou j/k movem,\n"
+"                             Enter troca, r lê de novo, d desabilita ou habilita, a liga ou desliga o auto, w abre\n"
+"                             o watch, q sai; --auto começa com o auto ligado (precisa do módulo curses do Python)"
+
+#: cliparse.py
+msgid ""
+"  watch [--interval S] [--auto]\n"
+"                             a live, read-only panel of the accounts and their credits (r reads now, q quits);\n"
+"                             --auto also lets it switch, like `kswap auto` (default interval 30 s)"
+msgstr ""
+"  watch [--interval S] [--auto]\n"
+"                             um painel ao vivo, só de leitura, das contas e dos créditos (r lê agora, q sai);\n"
+"                             --auto também deixa o painel trocar, como o `kswap auto` (intervalo padrão 30 s)"
+
+#: cliparse.py
+msgid ""
+"  run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);\n"
+"                             without ACCOUNT, the one mapped to this directory"
+msgstr ""
+"  run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: roda o kiro-cli como ACCOUNT só neste processo (o login ativo não muda);\n"
+"                             sem ACCOUNT, usa a conta mapeada para este diretório"
+
+#: cliparse.py
+msgid ""
+"  exec -- ARGS              run kiro-cli on the live login; when it fails for lack of credit (UsageLimitReachedError),\n"
+"                             switch with --strategy best|next-available and run ARGS again, once per account left\n"
+"                             (non-interactive use: stderr is passed through; --resume is never added)"
+msgstr ""
+"  exec -- ARGS              roda o kiro-cli no login ativo; quando ele falha por falta de crédito (UsageLimitReachedError),\n"
+"                             troca com --strategy best|next-available e roda ARGS de novo, uma vez por conta restante\n"
+"                             (uso não interativo: o stderr é repassado; --resume nunca é acrescentado)"
+
+#: cliparse.py
+msgid "  completion bash|zsh|fish   print a shell completion script (eval \"$(kswap completion bash)\")"
+msgstr "  completion bash|zsh|fish   imprime um script de autocompletar do shell (eval \"$(kswap completion bash)\")"
+
+#: cliparse.py
+msgid "  map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them"
+msgstr "  map [ACCOUNT [PATH]]       mapeia um diretório (padrão: este) para uma conta usada pelo `run`; sem argumento, lista os mapas"
+
+#: cliparse.py
+msgid "  unmap [PATH]               drop the mapping of a directory (default: this one)"
+msgstr "  unmap [PATH]               desfaz o mapa de um diretório (padrão: este)"
+
+#: cliparse.py
+msgid ""
+"  ide list|status|add|switch|remove [ACCOUNT]\n"
+"                             EXPERIMENTAL: the Kiro IDE accounts, with numbers and aliases of their own\n"
+"                             (ide add [--alias NAME] [--slot N] saves the IDE login; ide switch [ACCOUNT] [--force]\n"
+"                             changes it; ide remove ACCOUNT [--yes] [--force-active]; list, status and switch take --json)"
+msgstr ""
+"  ide list|status|add|switch|remove [ACCOUNT]\n"
+"                             EXPERIMENTAL: as contas da IDE do Kiro, com números e aliases próprios\n"
+"                             (ide add [--alias NAME] [--slot N] guarda o login da IDE; ide switch [ACCOUNT] [--force]\n"
+"                             o troca; ide remove ACCOUNT [--yes] [--force-active]; list, status e switch aceitam --json)"
+
+#: cliparse.py
+msgid "  swap A B                   exchange the numbers of two accounts"
+msgstr "  swap A B                   troca de lugar os números de duas contas"
+
+#: cliparse.py
+msgid "  move ACCOUNT SLOT          give an account another number"
+msgstr "  move ACCOUNT SLOT          dá outro número a uma conta"
+
+#: cliparse.py
+msgid "  config [list|get KEY|set KEY VALUE|unset KEY|path]"
+msgstr "  config [list|get KEY|set KEY VALUE|unset KEY|path]"
+
+#: cliparse.py
+msgid ""
+"  encryption enable|disable|status\n"
+"                             OPTIONAL encryption at rest of the saved logins (needs kiro-swap[encryption] and a passphrase\n"
+"                             in KSWAP_PASSPHRASE or the keyring); status takes --json; off by default"
+msgstr ""
+"  encryption enable|disable|status\n"
+"                             criptografia em repouso OPCIONAL dos logins guardados (precisa de kiro-swap[encryption] e de uma senha\n"
+"                             em KSWAP_PASSPHRASE ou no chaveiro); status aceita --json; desligada por padrão"
+
+#: cliparse.py
+msgid ""
+"  export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;\n"
+"                             export --full adds settings, credit readings and the active number;\n"
+"                             export --encrypt seals the file with KSWAP_PASSPHRASE or the keyring (import opens it);\n"
+"                             import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;\n"
+"                             --prune-unclaimed lets the oldest copies go when they do not fit)"
+msgstr ""
+"  export PATH | import PATH  leva contas de uma máquina para outra (export '-' = stdout, exige --print-secrets;\n"
+"                             export --full inclui configurações, leituras de crédito e o número ativo;\n"
+"                             export --encrypt cifra o arquivo com KSWAP_PASSPHRASE ou o chaveiro (o import o abre);\n"
+"                             import '-' lê o stdin; --force sobrescreve e guarda uma cópia em unclaimed;\n"
+"                             --prune-unclaimed deixa as cópias mais antigas saírem quando não cabem)"
+
+#: cliparse.py
+msgid "  unclaimed [--purge ID]     logins no account owned when they were replaced"
+msgstr "  unclaimed [--purge ID]     logins que nenhuma conta possuía quando foram substituídos"
+
+#: cliparse.py
+msgid "  purge                      remove everything kswap stores (the kiro-cli login stays)"
+msgstr "  purge                      apaga tudo o que o kswap guarda (o login do kiro-cli fica)"
+
+#: cliparse.py
+msgid "  upgrade (update)           upgrade kiro-swap with the tool that installed it"
+msgstr "  upgrade (update)           atualiza o kiro-swap com a ferramenta que o instalou"
+
+#: cliparse.py
+msgid "  help                       this text"
+msgstr "  help                       este texto"
+
+#: cliparse.py
+msgid "list, status, switch, config list/get: JSON on stdout; auto: one JSON object per line"
+msgstr "list, status, switch, config list/get: JSON no stdout; auto: um objeto JSON por linha"
+
+#: cliparse.py
+msgid "traceback on stderr when a command fails"
+msgstr "mostra o traceback no stderr quando um comando falha"
+
+#: cliparse.py
+msgid "list: ask kiro-cli for the active account's credits now"
+msgstr "list: pede ao kiro-cli os créditos da conta ativa agora"
+
+#: cliparse.py
+msgid "list: accounts with credits left first"
+msgstr "list: contas com créditos sobrando primeiro"
+
+#: cliparse.py
+msgid "switch ACCOUNT: skip the write-back of the live login; import: overwrite existing slots"
+msgstr "switch ACCOUNT: não grava de volta o login ativo; import: sobrescreve slots existentes"
+
+#: cliparse.py
+msgid "switch: refuse while a kiro-cli runs"
+msgstr "switch: recusa enquanto um kiro-cli estiver rodando"
+
+#: cliparse.py
+msgid "answer yes to the [y/N] question of add, remove and purge"
+msgstr "responde sim à pergunta [s/N] de add, remove e purge"
+
+#: cliparse.py
+msgid "remove: also remove the account kiro-cli is logged in to"
+msgstr "remove: remove também a conta em que o kiro-cli está logado"
+
+#: cliparse.py
+msgid "export: allow writing credentials to stdout"
+msgstr "export: permite escrever credenciais no stdout"
+
+#: cliparse.py
+msgid "export: seal the file with the passphrase (KSWAP_PASSPHRASE or the keyring); stdout then needs no --print-secrets"
+msgstr "export: cifra o arquivo com a senha (KSWAP_PASSPHRASE ou o chaveiro); o stdout então não precisa de --print-secrets"
+
+#: cliparse.py
+msgid "export: also the settings, each account's last credit reading and the active number"
+msgstr "export: inclui também as configurações, a última leitura de crédito de cada conta e o número ativo"
+
+#: cliparse.py
+msgid "import --force: let the oldest unclaimed logins go when the copies it keeps do not fit"
+msgstr "import --force: deixa sair os logins sem dono mais antigos quando as cópias que ele guarda não cabem"
+
+#: cliparse.py
+msgid "alias, priority, threshold: clear the value"
+msgstr "alias, priority, threshold: apaga o valor"
+
+#: cliparse.py
+msgid "add, login: alias for the account"
+msgstr "add, login: alias da conta"
+
+#: cliparse.py
+msgid "export: only this account"
+msgstr "export: só esta conta"
+
+#: cliparse.py
+msgid "login: IAM Identity Center start URL"
+msgstr "login: URL inicial do IAM Identity Center"
+
+#: cliparse.py
+msgid "login: IAM Identity Center region"
+msgstr "login: região do IAM Identity Center"
+
+#: cliparse.py
+msgid "login: kiro license (free or pro)"
+msgstr "login: licença do kiro (free ou pro)"
+
+#: cliparse.py
+msgid "login: google or github"
+msgstr "login: google ou github"
+
+#: cliparse.py
+msgid "login: device code instead of the browser"
+msgstr "login: código de dispositivo em vez do navegador"
+
+#: cliparse.py
+msgid "auto: check once and exit (0 switched, 1 error, 2 nothing to do, 3 blocked)"
+msgstr "auto: verifica uma vez e sai (0 trocou, 1 erro, 2 nada a fazer, 3 bloqueado)"
+
+#: cliparse.py
+msgid "auto: say what would be switched, change nothing"
+msgstr "auto: diz o que seria trocado, sem mudar nada"
+
+#: cliparse.py
+msgid "auto: seconds between checks (default 60); tui, watch: seconds between readings (default 30)"
+msgstr "auto: segundos entre verificações (padrão 60); tui, watch: segundos entre leituras (padrão 30)"
+
+#: cliparse.py
+msgid "tui, watch: switch by itself at each account's threshold, like `kswap auto`"
+msgstr "tui, watch: troca sozinho no limite de cada conta, como o `kswap auto`"
+
+#: cliparse.py
+msgid "auto: seconds to wait after a switch before another (default 300)"
+msgstr "auto: segundos de espera depois de uma troca antes de outra (padrão 300)"
+
+#: cliparse.py
+msgid "auto: percent of credit used that triggers a switch (40-99.9; default per account, then config)"
+msgstr "auto: percentual de crédito usado que dispara uma troca (40-99.9; padrão por conta, depois a config)"
+
+#: cliparse.py
+msgid "unrecognized arguments: {arguments}"
+msgstr "argumentos não reconhecidos: {arguments}"
+
+#: cliparse.py
+msgid "argument {name}: expected one argument"
+msgstr "argumento {name}: esperava um valor"
+
+#: cliparse.py
+msgid "argument {name}: invalid choice: {value} (choose from {choices})"
+msgstr "argumento {name}: valor inválido: {value} (escolha entre {choices})"
+
+#: cliparse.py
+msgid "argument {name}: invalid int value: {value}"
+msgstr "argumento {name}: valor inteiro inválido: {value}"
+
+#: cliparse.py
+msgid "argument {name}: ignored explicit argument {value}"
+msgstr "argumento {name}: valor explícito ignorado {value}"
+
+#: cliparse.py
+msgid "options"
+msgstr "opções"
+
+#: cliparse.py
+msgid "see the commands below"
+msgstr "veja os comandos abaixo"
+
+#: cliparse.py
+msgid "list, status, switch, auto, config list/get, encryption status and ide list/status/switch"
+msgstr "list, status, switch, auto, config list/get, encryption status e ide list/status/switch"
+
+#: cliparse.py
+msgid "'switch' without an account, 'auto' and 'exec'"
+msgstr "'switch' sem conta, 'auto' e 'exec'"
+
+#: cliparse.py
+msgid "auto, tui and watch"
+msgstr "auto, tui e watch"
+
+#: cliparse.py
+msgid "'tui' and 'watch'"
+msgstr "'tui' e 'watch'"
+
+#: cliparse.py
+msgid "'import', 'switch ACCOUNT' and 'ide switch'"
+msgstr "'import', 'switch ACCOUNT' e 'ide switch'"
+
+#: cliparse.py
+msgid "add, remove, purge, ide add and ide remove"
+msgstr "add, remove, purge, ide add e ide remove"
+
+#: cliparse.py
+msgid "'remove' and 'ide remove'"
+msgstr "'remove' e 'ide remove'"
+
+#: cliparse.py
+msgid "'add' and 'ide add'"
+msgstr "'add' e 'ide add'"
+
+#: cliparse.py
+msgid "add, login and ide add"
+msgstr "add, login e ide add"
+
+#: cliparse.py
+msgid "alias, priority and threshold"
+msgstr "alias, priority e threshold"
+
+#: cliparse.py
+msgid "show this help"
+msgstr "mostra esta ajuda"
+
+#: cliparse.py
+msgid "print the version"
+msgstr "mostra a versão"
+
+#: cliparse.py
+msgid "switch, auto: pick by credits instead of rotating"
+msgstr "switch, auto: escolhe pelos créditos em vez de fazer rodízio"
+
+#: cliparse.py
+msgid "add: the number to store the account under"
+msgstr "add: o número sob o qual guardar a conta"
+
+#: cliparse.py
+msgid "unclaimed: delete one login"
+msgstr "unclaimed: apaga um login"
+
+#: cliparse.py
+msgid "'{command}' requires {count} arguments"
+msgstr "'{command}' exige {count} argumentos"
+
+#: cliparse.py
+msgid "'{command}' takes at most {count} arguments"
+msgstr "'{command}' aceita no máximo {count} argumentos"
+
+#: cliparse.py
+msgid "'{command}' requires a non-empty {name}"
+msgstr "'{command}' exige um {name} não vazio"
+
+#: cliparse.py
+msgid "unknown config action {verb!r}; use list, get, set, unset or path"
+msgstr "ação de config desconhecida {verb!r}; use list, get, set, unset ou path"
+
+#: cliparse.py
+msgid "'config {verb}' takes {count} argument(s) after the action"
+msgstr "'config {verb}' aceita {count} argumento(s) depois da ação"
+
+#: cliparse.py
+msgid "'ide {verb}' takes an optional ACCOUNT"
+msgstr "'ide {verb}' aceita um ACCOUNT opcional"
+
+#: cliparse.py
+msgid "'ide {verb}' requires a non-empty ACCOUNT"
+msgstr "'ide {verb}' exige um ACCOUNT não vazio"
+
+#: cliparse.py
+msgid "'exec' needs the kiro-cli arguments after `--`, for example: kswap exec -- chat --no-interactive \"hi\""
+msgstr "'exec' precisa dos argumentos do kiro-cli depois de `--`, por exemplo: kswap exec -- chat --no-interactive \"oi\""
+
+#: cliparse.py
+msgid "'{command} --unset' takes exactly one account"
+msgstr "'{command} --unset' aceita exatamente uma conta"
+
+#: cliparse.py
+msgid "'unclaimed --purge' requires a non-empty ID"
+msgstr "'unclaimed --purge' exige um ID não vazio"
+
+#: cliparse.py
+msgid "--prune-unclaimed only applies together with --force"
+msgstr "--prune-unclaimed só vale junto com --force"
+
+#: cliparse.py
+msgid "exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a file path"
+msgstr "exportar para o stdout imprime credenciais em texto puro; acrescente --encrypt, --print-secrets ou informe um caminho de arquivo"
+
+#: cliparse.py
+msgid "'{command}' is not implemented in this version"
+msgstr "'{command}' não está implementado nesta versão"
+
+#: cliparse.py
+msgid "unknown command {command!r}; try '{prog} help'"
+msgstr "comando desconhecido {command!r}; tente '{prog} help'"
+
+#: cliparse.py
+msgid "'{command}' must be the first argument (before any option)"
+msgstr "'{command}' deve ser o primeiro argumento (antes de qualquer opção)"
+
+#: cliparse.py
+msgid "{flag} requires a value"
+msgstr "{flag} exige um valor"
+
+#: cliparse.py
+msgid "usage: "
+msgstr "uso: "
+
+#: cliparse.py
+msgid "'{command}' requires 1 argument"
+msgstr "'{command}' exige 1 argumento"
+
+#: cliparse.py
+msgid "'{command}' takes at most 1 argument"
+msgstr "'{command}' aceita no máximo 1 argumento"
+
+#: cliparse.py
+msgid "'ide {verb}' takes no argument"
+msgstr "'ide {verb}' não aceita argumento"
+
+#: cliparse.py
+msgid "'ide {verb}' takes an ACCOUNT"
+msgstr "'ide {verb}' aceita um ACCOUNT"
+
+#: cliparse.py
+msgid "{flag} is not implemented in this version"
+msgstr "{flag} não está implementado nesta versão"
+
+#: cliparse.py
+msgid "{flag} only applies to {where}"
+msgstr "{flag} só vale para {where}"
+
+#: cliparse.py
+msgid "commands:"
+msgstr "comandos:"
+
+#: crypt.py
+msgid "install the extra: pipx install 'kiro-swap[encryption]' (or uv tool install 'kiro-swap[encryption]')"
+msgstr "instale o extra: pipx install 'kiro-swap[encryption]' (ou uv tool install 'kiro-swap[encryption]')"
+
+#: crypt.py
+msgid "damaged encrypted data: unknown key derivation"
+msgstr "dados criptografados danificados: derivação de chave desconhecida"
+
+#: crypt.py
+msgid "damaged encrypted data: key derivation parameters out of range"
+msgstr "dados criptografados danificados: parâmetros de derivação de chave fora do intervalo"
+
+#: crypt.py
+msgid "unsupported encrypted format {raw!r} (this kswap reads {format_version})"
+msgstr "formato criptografado não suportado {raw!r} (este kswap lê {format_version})"
+
+#: crypt.py
+msgid "damaged encrypted data: bad nonce"
+msgstr "dados criptografados danificados: nonce inválido"
+
+#: crypt.py
+msgid "the data is not encrypted by kswap"
+msgstr "os dados não foram criptografados pelo kswap"
+
+#: crypt.py
+msgid "encryption needs the `cryptography` package, which is not installed; {install_hint}"
+msgstr "a criptografia precisa do pacote `cryptography`, que não está instalado; {install_hint}"
+
+#: crypt.py
+msgid "damaged encrypted data: {what} is not base64"
+msgstr "dados criptografados danificados: {what} não é base64"
+
+#: crypt.py
+msgid "this Python cannot derive the key (scrypt): {exc}"
+msgstr "este Python não consegue derivar a chave (scrypt): {exc}"
+
+#: crypt.py
+msgid "cannot decrypt: the passphrase is wrong or the data is damaged"
+msgstr "não foi possível decifrar: a senha está errada ou os dados estão danificados"
+
+#: encryption.py
+msgid "{source}, {verdict}"
+msgstr "{source}, {verdict}"
+
+#: encryption.py
+msgid "none found (set KSWAP_PASSPHRASE or unlock the desktop keyring)"
+msgstr "nenhuma encontrada (defina KSWAP_PASSPHRASE ou destrave o chaveiro da área de trabalho)"
+
+#: encryption.py
+msgid "Passphrase: {key_line}"
+msgstr "Senha: {key_line}"
+
+#: encryption.py
+msgid "{name}: {sealed} sealed, {plain} plain"
+msgstr "{name}: {sealed} cifrados, {plain} em texto puro"
+
+#: encryption.py
+msgid "Run profiles whose database holds a plain login: {profiles_with_login}"
+msgstr "Perfis de run cujo banco guarda um login em texto puro: {profiles_with_login}"
+
+#: encryption.py
+msgid "Never encrypted: the kiro-cli database, sequence.json (no tokens)"
+msgstr "Nunca cifrados: o banco do kiro-cli e o sequence.json (não têm tokens)"
+
+#: encryption.py
+msgid "Encryption is on: {changed} file(s) sealed, {already} already were"
+msgstr "Criptografia ligada: {changed} arquivo(s) cifrado(s), {already} já estava(m)"
+
+#: encryption.py
+msgid "Encryption is off: {changed} file(s) opened, {already} already were"
+msgstr "Criptografia desligada: {changed} arquivo(s) aberto(s), {already} já estava(m)"
+
+#: encryption.py
+msgid "no passphrase to protect the logins with: set {env_passphrase} (and keep it: without it the logins stay shut), or install libsecret's `secret-tool` and unlock a desktop keyring so kswap can keep a passphrase there"
+msgstr "não há senha para proteger os logins: defina {env_passphrase} (e guarde-a: sem ela os logins ficam trancados), ou instale o `secret-tool` do libsecret e destrave um chaveiro da área de trabalho para o kswap guardar uma senha lá"
+
+#: encryption.py
+msgid "cannot turn encryption off without the passphrase: {key_hint}"
+msgstr "não dá para desligar a criptografia sem a senha: {key_hint}"
+
+#: encryption.py
+msgid "opens the data"
+msgstr "abre os dados"
+
+#: encryption.py
+msgid "DOES NOT open the data"
+msgstr "NÃO abre os dados"
+
+#: encryption.py
+msgid "not checked"
+msgstr "não verificada"
+
+#: encryption.py
+msgid "Encryption at rest: on"
+msgstr "Criptografia em repouso: ligada"
+
+#: encryption.py
+msgid "Encryption at rest: off"
+msgstr "Criptografia em repouso: desligada"
+
+#: encryption.py
+msgid "Backend (cryptography): installed"
+msgstr "Backend (cryptography): instalado"
+
+#: encryption.py
+msgid "Backend (cryptography): missing, install kiro-swap[encryption]"
+msgstr "Backend (cryptography): ausente, instale kiro-swap[encryption]"
+
+#: encryption.py
+msgid "A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these logins (you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap account default` shows it"
+msgstr "Uma senha nova foi guardada no chaveiro da área de trabalho (serviço kiro-swap). Perdê-la faz perder estes logins (você ainda pode entrar de novo com o kiro-cli); `secret-tool lookup service kiro-swap account default` a mostra"
+
+#: encryption.py
+msgid "{profiles} `kswap run` profile(s): the login was taken out of the profile's database (it is in the sealed slot; the next run puts it back)"
+msgstr "{profiles} perfil(is) de `kswap run`: o login saiu do banco do perfil (está no slot cifrado; o próximo run o devolve)"
+
+#: encryption.py
+msgid "could not verify the converted copy of {name}; the original was kept"
+msgstr "não foi possível verificar a cópia convertida de {name}; o original foi mantido"
+
+#: encryption.py
+msgid "encryption is already on and no passphrase is available: {key_hint}"
+msgstr "a criptografia já está ligada e não há senha disponível: {key_hint}"
+
+#: encryption.py
+msgid "the new encryption state did not read back; nothing was changed"
+msgstr "o novo estado da criptografia não foi lido de volta; nada foi alterado"
+
+#: encryption.py
+msgid "account {number}: a `kswap run` is in progress, its profile keeps the login in plain text until it ends; run `kswap encryption enable` again then"
+msgstr "conta {number}: há um `kswap run` em andamento, o perfil dela guarda o login em texto puro até ele terminar; rode `kswap encryption enable` de novo depois"
+
+#: encryption.py
+msgid "account {number}: its profile keeps the login in plain text ({exc})"
+msgstr "conta {number}: o perfil dela guarda o login em texto puro ({exc})"
+
+#: encryption.py
+msgid "stopped at {name} after {done} file(s): {reason}. No login was lost: every file is still readable. Run the command again to finish, or `kswap encryption disable` to go back"
+msgstr "parou em {name} após {done} arquivo(s): {reason}. Nenhum login foi perdido: todos os arquivos continuam legíveis. Rode o comando de novo para terminar, ou `kswap encryption disable` para voltar"
+
+#: fsutil.py
+msgid "{path} exists but is not a directory"
+msgstr "{path} existe, mas não é um diretório"
+
+#: fsutil.py
+msgid "refusing to write through a symlink: {path}"
+msgstr "recusado: não se escreve através de um link simbólico: {path}"
+
+#: fsutil.py
+msgid "{path} is not valid UTF-8 text"
+msgstr "{path} não é um texto UTF-8 válido"
+
+#: fsutil.py
+msgid "{path} is not valid JSON: {exc}"
+msgstr "{path} não é um JSON válido: {exc}"
+
+#: fsutil.py
+msgid "{path} is not valid JSON: nested too deeply"
+msgstr "{path} não é um JSON válido: aninhado fundo demais"
+
+#: fsutil.py
+msgid "{directory} exists but is not a directory"
+msgstr "{directory} existe, mas não é um diretório"
+
+#: ide.py
+msgid "its saved login is missing or unreadable"
+msgstr "o login salvo dela está ausente ou ilegível"
+
+#: ide.py
+msgid "Only one IDE account is managed; there is nothing to switch to"
+msgstr "Só há uma conta de IDE gerenciada; não há para onde trocar"
+
+#: ide.py
+msgid "No other IDE account has a stored login"
+msgstr "Nenhuma outra conta de IDE tem login guardado"
+
+#: ide.py
+msgid "The live IDE login does not belong to any managed IDE account; nothing was changed. Run `kswap ide add` to keep it, or switch with --force to replace it"
+msgstr "O login ativo da IDE não pertence a nenhuma conta de IDE gerenciada; nada foi alterado. Rode `kswap ide add` para guardá-lo, ou troque com --force para substituí-lo"
+
+#: ide.py
+msgid "the Kiro IDE seems to be running (PID {shown}); it may keep the previous login in memory or write it back: close and open it again after the switch (not verified)"
+msgstr "a IDE do Kiro parece estar aberta (PID {shown}); ela pode manter o login anterior na memória ou gravá-lo de volta: feche e abra de novo depois da troca (não verificado)"
+
+#: ide.py
+msgid "no details"
+msgstr "sem detalhes"
+
+#: ide.py
+msgid "IDE account {number} ({name})"
+msgstr "conta de IDE {number} ({name})"
+
+#: ide.py
+msgid "Switched to {label}"
+msgstr "Trocou para {label}"
+
+#: ide.py
+msgid "Activated {label}; there was no live IDE login"
+msgstr "Ativou {label}; não havia login ativo da IDE"
+
+#: ide.py
+msgid "{label} is already active"
+msgstr "{label} já está ativa"
+
+#: ide.py
+msgid "this login is already {label}; run `kswap ide add` without --slot to refresh it"
+msgstr "este login já é {label}; rode `kswap ide add` sem --slot para atualizá-lo"
+
+#: ide.py
+msgid "there is no Kiro IDE login to add; sign in to the IDE first"
+msgstr "não há login da IDE do Kiro para adicionar; entre na IDE primeiro"
+
+#: ide.py
+msgid "the IDE login changed while adding; nothing was saved, run add again"
+msgstr "o login da IDE mudou durante o add; nada foi salvo, rode add de novo"
+
+#: ide.py
+msgid "Slot {slot} already holds {label}. Overwrite slot {slot}? [y/N]"
+msgstr "O slot {slot} já guarda {label}. Sobrescrever o slot {slot}? [s/N]"
+
+#: ide.py
+msgid " and {more} more"
+msgstr " e mais {more}"
+
+#: ide.py
+msgid "the live IDE login was kept in unclaimed ({id}, under {folder})"
+msgstr "o login ativo da IDE foi mantido em unclaimed ({id}, em {folder})"
+
+#: ide.py
+msgid "the live IDE login was not saved to {label}: {problem}"
+msgstr "o login ativo da IDE não foi salvo em {label}: {problem}"
+
+#: ide.py
+msgid "No IDE accounts are managed yet; run `kswap ide add` first"
+msgstr "Ainda não há contas de IDE gerenciadas; rode `kswap ide add` primeiro"
+
+#: ide.py
+msgid "{label} is the login the Kiro IDE is using right now; this slot may be its only saved copy. Remove it anyway? [y/N]"
+msgstr "{label} é o login que a IDE do Kiro está usando agora; este slot pode ser a única cópia salva. Remover mesmo assim? [s/N]"
+
+#: ide.py
+msgid "slot {slot} is used by another IDE account and is not overwritten without confirmation"
+msgstr "o slot {slot} é de outra conta de IDE e não é sobrescrito sem confirmação"
+
+#: ide.py
+msgid "unclaimed IDE login {gone} was dropped to keep the newest ones"
+msgstr "o login sem dono da IDE {gone} foi descartado para manter só os mais novos"
+
+#: ide.py
+msgid "the IDE login was switched, but the active account could not be recorded ({exc}); the next command finds it again"
+msgstr "o login da IDE foi trocado, mas a conta ativa não pôde ser registrada ({exc}); o próximo comando a encontra de novo"
+
+#: ide.py
+msgid "the account is logged in to the IDE now; confirm explicitly (--yes does not cover the live login)"
+msgstr "a conta está logada na IDE agora; confirme de forma explícita (--yes não vale para o login ativo)"
+
+#: idefiles.py
+msgid "the login variants differ (live {live}, slot {slot})"
+msgstr "as variantes do login diferem (ativo {live}, slot {slot})"
+
+#: idefiles.py
+msgid "{name} is not a JSON object"
+msgstr "{name} não é um objeto JSON"
+
+#: idefiles.py
+msgid "there is no IDE login to save"
+msgstr "não há login da IDE para salvar"
+
+#: idefiles.py
+msgid "the live login is incomplete (the client registration is missing)"
+msgstr "o login ativo está incompleto (falta o registro do cliente)"
+
+#: idefiles.py
+msgid "the live token has no readable expiresAt"
+msgstr "o token ativo não tem expiresAt legível"
+
+#: idefiles.py
+msgid "the live token is older than the one in the slot (it expires earlier)"
+msgstr "o token ativo é mais velho que o do slot (vence antes)"
+
+#: idefiles.py
+msgid "the previous login files could not be put back: {files}"
+msgstr "os arquivos do login anterior não puderam ser devolvidos: {files}"
+
+#: idefiles.py
+msgid "the IDE login files did not read back as written"
+msgstr "os arquivos do login da IDE não foram lidos de volta como escritos"
+
+#: idefiles.py
+msgid "{name} is not valid UTF-8 text"
+msgstr "{name} não é um texto UTF-8 válido"
+
+#: idefiles.py
+msgid "{name} is not valid JSON"
+msgstr "{name} não é um JSON válido"
+
+#: idefiles.py
+msgid "the previous login files could not be put back: {files}; the backup is in {backup}"
+msgstr "os arquivos do login anterior não puderam ser devolvidos: {files}; o backup está em {backup}"
+
+#: idefiles.py
+msgid "{token_file} has no {key}"
+msgstr "{token_file} não tem {key}"
+
+#: idefiles.py
+msgid "{name}: {key} is not plain text (control characters)"
+msgstr "{name}: {key} não é texto simples (tem caracteres de controle)"
+
+#: ideprint.py
+msgid "Live login: {details}"
+msgstr "Login ativo: {details}"
+
+#: ideprint.py
+msgid "Alias"
+msgstr "Alias"
+
+#: ideprint.py
+msgid "Provider"
+msgstr "Provedor"
+
+#: ideprint.py
+msgid "Start URL"
+msgstr "URL inicial"
+
+#: ideprint.py
+msgid "Region"
+msgstr "Região"
+
+#: ideprint.py
+msgid "Expires"
+msgstr "Vence"
+
+#: ideprint.py
+msgid "Notes"
+msgstr "Notas"
+
+#: ideprint.py
+msgid "files: {files}"
+msgstr "arquivos: {files}"
+
+#: ideprint.py
+msgid "Kiro IDE (experimental)"
+msgstr "IDE do Kiro (experimental)"
+
+#: ideprint.py
+msgid "Managed IDE accounts: {count}"
+msgstr "Contas de IDE gerenciadas: {count}"
+
+#: ideprint.py
+msgid "Warning: the IDE login cannot be read: {problem}"
+msgstr "Aviso: não foi possível ler o login da IDE: {problem}"
+
+#: ideprint.py
+msgid "{count} unclaimed IDE login(s) kept under {folder} (never overwritten; the files are slot files)"
+msgstr "{count} login(s) sem dono da IDE guardado(s) em {folder} (nunca sobrescritos; os arquivos são arquivos de slot)"
+
+#: ideprint.py
+msgid "region {region}"
+msgstr "região {region}"
+
+#: ideprint.py
+msgid "start URL host {host}"
+msgstr "host da URL inicial {host}"
+
+#: ideprint.py
+msgid "Kiro IDE: running (PIDs {pids})"
+msgstr "IDE do Kiro: aberta (PIDs {pids})"
+
+#: ideprint.py
+msgid "Kiro IDE: not running"
+msgstr "IDE do Kiro: fechada"
+
+#: ideprint.py
+msgid "Unclaimed IDE logins: {count} (under {folder})"
+msgstr "Logins sem dono da IDE: {count} (em {folder})"
+
+#: ideprint.py
+msgid "No IDE accounts are managed yet. Sign in to the Kiro IDE, then run `kswap ide add`."
+msgstr "Ainda não há contas de IDE gerenciadas. Entre na IDE do Kiro e rode `kswap ide add`."
+
+#: ideprint.py
+msgid "Not logged in (no IDE login in {folder})"
+msgstr "Sem login (nenhum login da IDE em {folder})"
+
+#: ideprint.py
+msgid "Expires: {when}"
+msgstr "Vence: {when}"
+
+#: ideprint.py
+msgid "Active: IDE account {number} ({alias})"
+msgstr "Ativa: conta de IDE {number} ({alias})"
+
+#: ideprint.py
+msgid "Active: IDE account {number}"
+msgstr "Ativa: conta de IDE {number}"
+
+#: ideprint.py
+msgid "The live IDE login is not managed by kswap (run `kswap ide add` to save it)"
+msgstr "O login ativo da IDE não é gerenciado pelo kswap (rode `kswap ide add` para guardá-lo)"
+
+#: idestore.py
+msgid "{sequence_name} IDE account {number}"
+msgstr "conta de IDE {number} em {sequence_name}"
+
+#: idestore.py
+msgid "{where}: must be an object"
+msgstr "{where}: deve ser um objeto"
+
+#: idestore.py
+msgid "{where}: id must be 8 lowercase hex characters"
+msgstr "{where}: o id deve ter 8 caracteres hexadecimais minúsculos"
+
+#: idestore.py
+msgid "{sequence_name}: sequence {sequence} does not match the IDE accounts {keys}"
+msgstr "{sequence_name}: a sequência {sequence} não bate com as contas de IDE {keys}"
+
+#: idestore.py
+msgid "{sequence_name}: activeAccountNumber {active} is not an IDE account"
+msgstr "{sequence_name}: activeAccountNumber {active} não é uma conta de IDE"
+
+#: idestore.py
+msgid "{sequence_name}: an IDE account is stored under another number"
+msgstr "{sequence_name}: uma conta de IDE está guardada sob outro número"
+
+#: idestore.py
+msgid "{sequence_name}: two IDE accounts share one slot id"
+msgstr "{sequence_name}: duas contas de IDE dividem o mesmo id de slot"
+
+#: idestore.py
+msgid "{sequence_name}: two IDE accounts share one alias"
+msgstr "{sequence_name}: duas contas de IDE dividem o mesmo alias"
+
+#: idestore.py
+msgid "{sequence_name}: must be a JSON object"
+msgstr "{sequence_name}: deve ser um objeto JSON"
+
+#: idestore.py
+msgid "{sequence_name}: unsupported schemaVersion {version!r} (this kswap reads {schema_version})"
+msgstr "{sequence_name}: schemaVersion {version!r} não suportada (este kswap lê {schema_version})"
+
+#: idestore.py
+msgid "{sequence_name}: 'accounts' must be an object and 'sequence' a list of numbers"
+msgstr "{sequence_name}: 'accounts' deve ser um objeto e 'sequence' uma lista de números"
+
+#: idestore.py
+msgid "{sequence_name}: activeAccountNumber must be a number or null"
+msgstr "{sequence_name}: activeAccountNumber deve ser um número ou null"
+
+#: idestore.py
+msgid "{where}: not an IDE slot of this version"
+msgstr "{where}: não é um slot de IDE desta versão"
+
+#: idestore.py
+msgid "{where}: 'files' must map file names to objects"
+msgstr "{where}: 'files' deve mapear nomes de arquivo para objetos"
+
+#: idestore.py
+msgid "no IDE account matches {target!r}"
+msgstr "nenhuma conta de IDE corresponde a {target!r}"
+
+#: idestore.py
+msgid "{where}: field {key!r} must be text"
+msgstr "{where}: o campo {key!r} deve ser texto"
+
+#: idestore.py
+msgid "{where}: field {key!r} must be text or null"
+msgstr "{where}: o campo {key!r} deve ser texto ou null"
+
+#: idestore.py
+msgid "{where}: alias must be text"
+msgstr "{where}: o alias deve ser texto"
+
+#: idestore.py
+msgid "{sequence_name}: account key {key!r} is not a plain number"
+msgstr "{sequence_name}: a chave de conta {key!r} não é um número simples"
+
+#: idestore.py
+msgid "cannot read {path}: {exc}"
+msgstr "não foi possível ler {path}: {exc}"
+
+#: idestore.py
+msgid "slot id must be 8 lowercase hex characters"
+msgstr "o id do slot deve ter 8 caracteres hexadecimais minúsculos"
+
+#: idestore.py
+msgid "slot file {name} of IDE account {number} does not hold that account's login; repair it with `kswap ide add --slot {number}` while logged in to it"
+msgstr "o arquivo de slot {name} da conta de IDE {number} não guarda o login dessa conta; repare com `kswap ide add --slot {number}` estando logado nela"
+
+#: idestore.py
+msgid "{where}: invalid alias: {exc}"
+msgstr "{where}: alias inválido: {exc}"
+
+#: idestore.py
+msgid "no IDE account number {target}"
+msgstr "não há conta de IDE de número {target}"
+
+#: idestore.py
+msgid "alias {new!r} is already used by IDE account {number}"
+msgstr "o alias {new!r} já é usado pela conta de IDE {number}"
+
+#: idestore.py
+msgid "slot file {name} of IDE account {number} is missing"
+msgstr "o arquivo de slot {name} da conta de IDE {number} está ausente"
+
+#: keysource.py
+msgid "no keyring tool: install libsecret's `secret-tool` or set KSWAP_PASSPHRASE"
+msgstr "não há ferramenta de chaveiro: instale o `secret-tool` do libsecret ou defina KSWAP_PASSPHRASE"
+
+#: keysource.py
+msgid "the desktop keyring did not accept the passphrase (is a keyring unlocked?); set KSWAP_PASSPHRASE instead"
+msgstr "o chaveiro da área de trabalho não aceitou a senha (há um chaveiro destravado?); defina KSWAP_PASSPHRASE"
+
+#: keysource.py
+msgid "the keyring did not return the passphrase it was given; set KSWAP_PASSPHRASE instead"
+msgstr "o chaveiro não devolveu a senha que recebeu; defina KSWAP_PASSPHRASE"
+
+#: kirocli.py
+msgid "kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)"
+msgstr "kiro-cli não encontrado no PATH (o shim do kiro-swap em ~/.kswap/bin é ignorado)"
+
+#: kirocli.py
+msgid "kiro-cli whoami gave no JSON (exit {returncode})"
+msgstr "o kiro-cli whoami não devolveu JSON (saída {returncode})"
+
+#: kirocli.py
+msgid "kiro-cli /usage exited with {returncode}"
+msgstr "o kiro-cli /usage saiu com {returncode}"
+
+#: kirocli.py
+msgid "{env_override} is not an executable file: {override}"
+msgstr "{env_override} não é um arquivo executável: {override}"
+
+#: kirocli.py
+msgid "cannot create a private directory to run kiro-cli in: {strerror}"
+msgstr "não foi possível criar um diretório privado para rodar o kiro-cli: {strerror}"
+
+#: kirocli.py
+msgid "cannot run kiro-cli {command}: {strerror}"
+msgstr "não foi possível rodar o kiro-cli {command}: {strerror}"
+
+#: kirocli.py
+msgid "kiro-cli whoami JSON is unreadable"
+msgstr "o JSON do kiro-cli whoami está ilegível"
+
+#: kirocli.py
+msgid "kiro-cli {command} timed out after {timeout:g}s"
+msgstr "o kiro-cli {command} passou do tempo ({timeout:g}s)"
+
+#: kirodb.py
+msgid "row {key!r} has an unexpected storage type ({type_name})"
+msgstr "a linha {key!r} tem um tipo de armazenamento inesperado ({type_name})"
+
+#: kirodb.py
+msgid ""
+"{db} is a symlink (to {target}); kswap never writes through a symlink.\n"
+"Make it a real file first by copying the target over the link, then run this again:\n"
+"  cp --remove-destination {target_quoted} {db_quoted}"
+msgstr ""
+"{db} é um link simbólico (para {target}); o kswap nunca escreve através de um link simbólico.\n"
+"Transforme-o em um arquivo de verdade copiando o destino por cima do link e rode de novo:\n"
+"  cp --remove-destination {target_quoted} {db_quoted}"
+
+#: kirodb.py
+msgid "the database did not read back as the new login; the transaction was rolled back"
+msgstr "o banco não foi lido de volta como o login novo; a transação foi desfeita"
+
+#: kirodb.py
+msgid "{key}: value must be a JSON object"
+msgstr "{key}: o valor deve ser um objeto JSON"
+
+#: kirodb.py
+msgid "{start_url_key}: must start with https://"
+msgstr "{start_url_key}: deve começar com https://"
+
+#: kirodb.py
+msgid "{region_key}: not an AWS region name"
+msgstr "{region_key}: não é um nome de região da AWS"
+
+#: kirodb.py
+msgid "{db} changed (symlink or different target) while kswap was writing; nothing was committed"
+msgstr "{db} mudou (link simbólico ou destino diferente) enquanto o kswap escrevia; nada foi gravado"
+
+#: kirodb.py
+msgid "the database did not read back as the new login; the previous login was restored"
+msgstr "o banco não foi lido de volta como o login novo; o login anterior foi restaurado"
+
+#: kirodb.py
+msgid "cannot read the kiro-cli database {db}: {exc}"
+msgstr "não foi possível ler o banco do kiro-cli {db}: {exc}"
+
+#: kirodb.py
+msgid "auth_kv key {key!r} is not on the account allowlist"
+msgstr "a chave auth_kv {key!r} não está na lista de chaves permitidas da conta"
+
+#: kirodb.py
+msgid "state key {key!r} is not on the account allowlist"
+msgstr "a chave state {key!r} não está na lista de chaves permitidas da conta"
+
+#: kirodb.py
+msgid "cannot open the kiro-cli database {db} for writing: {exc}"
+msgstr "não foi possível abrir o banco do kiro-cli {db} para escrita: {exc}"
+
+#: kirodb.py
+msgid "kiro-cli database {db}: {exc}"
+msgstr "banco do kiro-cli {db}: {exc}"
+
+#: kirodb.py
+msgid "cannot create the backup in {backup_dir}: {exc}"
+msgstr "não foi possível criar o backup em {backup_dir}: {exc}"
+
+#: kirodb.py
+msgid "row {key!r} is not valid UTF-8 text"
+msgstr "a linha {key!r} não é um texto UTF-8 válido"
+
+#: kirodb.py
+msgid "unknown auth_kv key {key!r}: this kiro-cli version stores something kswap does not know"
+msgstr "chave auth_kv desconhecida {key!r}: esta versão do kiro-cli guarda algo que o kswap não conhece"
+
+#: locking.py
+msgid "another kswap holds the lock ({path}); gave up after {timeout:g}s"
+msgstr "outro kswap está com o lock ({path}); desistiu depois de {timeout:g}s"
+
+#: login.py
+msgid "--{flag} needs a plain value (not empty, not starting with '-')"
+msgstr "--{flag} precisa de um valor simples (não vazio e sem começar com '-')"
+
+#: login.py
+msgid "--social and --identity-provider cannot be used together"
+msgstr "--social e --identity-provider não podem ser usados juntos"
+
+#: login.py
+msgid "kiro-cli login exited with code {code}; nothing was saved"
+msgstr "o kiro-cli login saiu com o código {code}; nada foi salvo"
+
+#: login.py
+msgid "kiro-cli login did not finish: no login was created; nothing was saved"
+msgstr "o kiro-cli login não terminou: nenhum login foi criado; nada foi salvo"
+
+#: login.py
+msgid "kiro-cli whoami gave no e-mail for the new login (no network?); nothing was saved, try again online"
+msgstr "o kiro-cli whoami não devolveu e-mail para o login novo (sem rede?); nada foi salvo, tente de novo com conexão"
+
+#: login.py
+msgid "account {number} changed while logging in; nothing was changed, run login again"
+msgstr "a conta {number} mudou durante o login; nada foi alterado, rode login de novo"
+
+#: login.py
+msgid "kiro-cli logged in a different account ({email}) than slot {number}; nothing was changed"
+msgstr "o kiro-cli entrou em outra conta ({email}) que não a do slot {number}; nada foi alterado"
+
+#: login.py
+msgid "could not remove the temporary profile {profile}; delete it by hand"
+msgstr "não foi possível remover o perfil temporário {profile}; apague-o à mão"
+
+#: login.py
+msgid "--identity-provider must be an https:// URL"
+msgstr "--identity-provider deve ser uma URL https://"
+
+#: login.py
+msgid "--region is required with --identity-provider when the start URL does not carry a region"
+msgstr "--region é obrigatório com --identity-provider quando a URL inicial não traz uma região"
+
+#: login.py
+msgid "--social must be one of: {items}"
+msgstr "--social deve ser um destes: {items}"
+
+#: login.py
+msgid "kiro-cli login timed out after {timeout:g}s"
+msgstr "o kiro-cli login passou do tempo ({timeout:g}s)"
+
+#: login.py
+msgid "cannot run kiro-cli login: {strerror}"
+msgstr "não foi possível rodar o kiro-cli login: {strerror}"
+
+#: login.py
+msgid "kswap: could not remove the temporary login profile {profile}; delete it by hand"
+msgstr "kswap: não foi possível remover o perfil temporário do login {profile}; apague-o à mão"
+
+#: maintenance.py
+msgid "Remove kswap's data under {root}: {names}. The kiro-cli login ({kiro_db}) is not touched. Continue? [y/N]"
+msgstr "Remover os dados do kswap em {root}: {names}. O login do kiro-cli ({kiro_db}) não é tocado. Continuar? [s/N]"
+
+#: maintenance.py
+msgid "refusing to purge: {root} is not owned by you (KSWAP_HOME points at another user's folder); nothing was removed"
+msgstr "purge recusado: {root} não pertence a você (KSWAP_HOME aponta para a pasta de outro usuário); nada foi removido"
+
+#: maintenance.py
+msgid "refusing to purge: a `kswap run` is in progress ({who}); nothing was removed. Wait for it to end"
+msgstr "purge recusado: há um `kswap run` em andamento ({who}); nada foi removido. Espere ele terminar"
+
+#: maintenance.py
+msgid "purge needs a confirmation: pass --yes when there is no terminal to ask on"
+msgstr "o purge precisa de confirmação: passe --yes quando não houver terminal para perguntar"
+
+#: maintenance.py
+msgid "purge was partial; removed: {removed}; could not remove: {failed}"
+msgstr "o purge foi parcial; removido: {removed}; não foi possível remover: {failed}"
+
+#: maintenance.py
+msgid "cannot tell how {package} was installed (it is not in `uv tool list` or `pipx list`); upgrade it the way you installed it, for example `uv tool upgrade {package}` or `pipx upgrade {package}`"
+msgstr "não dá para saber como {package} foi instalado (ele não está em `uv tool list` nem em `pipx list`); atualize do mesmo jeito que instalou, por exemplo `uv tool upgrade {package}` ou `pipx upgrade {package}`"
+
+#: maintenance.py
+msgid "refusing to purge: the kiro-cli database {db} is inside {target}"
+msgstr "purge recusado: o banco do kiro-cli {db} está dentro de {target}"
+
+#: maintenance.py
+msgid "PID {pid}"
+msgstr "PID {pid}"
+
+#: maintenance.py
+msgid "PID unknown"
+msgstr "PID desconhecido"
+
+#: maintenance.py
+msgid "nothing"
+msgstr "nada"
+
+#: models.py
+msgid "alias must not be empty"
+msgstr "o alias não pode ser vazio"
+
+#: models.py
+msgid "alias may only contain letters, digits, '.', '_' and '-'"
+msgstr "o alias só pode ter letras, dígitos, '.', '_' e '-'"
+
+#: models.py
+msgid "alias must not be purely numeric (it would look like a slot)"
+msgstr "o alias não pode ser só numérico (pareceria um slot)"
+
+#: models.py
+msgid "alias must not start with '-'"
+msgstr "o alias não pode começar com '-'"
+
+#: models.py
+msgid "priority must be between 0 and {priority_max}"
+msgstr "a prioridade deve estar entre 0 e {priority_max}"
+
+#: models.py
+msgid "threshold must be between {threshold_min:g} and {threshold_max:g}"
+msgstr "o limite deve estar entre {threshold_min:g} e {threshold_max:g}"
+
+#: models.py
+msgid "more than one token type in the database: {items}"
+msgstr "há mais de um tipo de token no banco: {items}"
+
+#: models.py
+msgid "priority must be an integer 0-{priority_max}"
+msgstr "a prioridade deve ser um inteiro de 0 a {priority_max}"
+
+#: models.py
+msgid "threshold must be a number"
+msgstr "o limite deve ser um número"
+
+#: ownership.py
+msgid "the live key set is incomplete (the device registration is missing)"
+msgstr "o conjunto de chaves ativo está incompleto (falta o registro do dispositivo)"
+
+#: ownership.py
+msgid "the token type differs (live {live_type}, slot {token_type})"
+msgstr "o tipo de token difere (ativo {live_type}, slot {token_type})"
+
+#: ownership.py
+msgid "the live token has no readable expires_at"
+msgstr "o token ativo não tem expires_at legível"
+
+#: pathmap.py
+msgid "{maps_file} is not a kswap maps file (schemaVersion {schema_version})"
+msgstr "{maps_file} não é um arquivo de mapas do kswap (schemaVersion {schema_version})"
+
+#: pathmap.py
+msgid "{directory} is not a directory"
+msgstr "{directory} não é um diretório"
+
+#: pathmap.py
+msgid "cannot read {maps_file}: {exc}"
+msgstr "não foi possível ler {maps_file}: {exc}"
+
+#: printer.py
+msgid "Warning: account {number} ({email}): {problem}: its saved login is missing or is not this account's; run `kswap login {number}` (or `kswap add` while it is the live login) to repair it"
+msgstr "Aviso: conta {number} ({email}): {problem}: o login salvo dela está ausente ou não é o desta conta; rode `kswap login {number}` (ou `kswap add` enquanto ela for o login ativo) para consertar"
+
+#: printer.py
+msgid "Account"
+msgstr "Conta"
+
+#: printer.py
+msgid "Plan"
+msgstr "Plano"
+
+#: printer.py
+msgid "Credits"
+msgstr "Créditos"
+
+#: printer.py
+msgid "Resets"
+msgstr "Renova"
+
+#: printer.py
+msgid "Managed accounts: {count}"
+msgstr "Contas gerenciadas: {count}"
+
+#: printer.py
+msgid "disabled"
+msgstr "desabilitada"
+
+#: printer.py
+msgid "unverified"
+msgstr "não verificada"
+
+#: printer.py
+msgid "exhausted"
+msgstr "esgotada"
+
+#: printer.py
+msgid "stale {age}"
+msgstr "defasada {age}"
+
+#: printer.py
+msgid "Warning: kiro-cli database: {error}"
+msgstr "Aviso: banco do kiro-cli: {error}"
+
+#: printer.py
+msgid "Active: {number} {label} (disabled)"
+msgstr "Ativa: {number} {label} (desabilitada)"
+
+#: printer.py
+msgid "Active: {number} {label}"
+msgstr "Ativa: {number} {label}"
+
+#: printer.py
+msgid "Warning: unverified: this login has no fingerprint, so it is assumed to be the roster's active account"
+msgstr "Aviso: não verificada: este login não tem impressão digital, então se presume que seja a conta ativa do roster"
+
+#: printer.py
+msgid "Plan: {plan}"
+msgstr "Plano: {plan}"
+
+#: printer.py
+msgid "Credits: {credits} ({percent}), resets {resets}"
+msgstr "Créditos: {credits} ({percent}), renova em {resets}"
+
+#: printer.py
+msgid "Credits: {notes}"
+msgstr "Créditos: {notes}"
+
+#: printer.py
+msgid "kiro-cli whoami: {email}"
+msgstr "kiro-cli whoami: {email}"
+
+#: printer.py
+msgid "unknown"
+msgstr "desconhecida"
+
+#: printer.py
+msgid "kiro-cli: {version}, running (pids {pids})"
+msgstr "kiro-cli: {version}, rodando (pids {pids})"
+
+#: printer.py
+msgid "kiro-cli: {version}, not running"
+msgstr "kiro-cli: {version}, parado"
+
+#: printer.py
+msgid "Database: symlink (switching is refused)"
+msgstr "Banco: link simbólico (a troca é recusada)"
+
+#: printer.py
+msgid "Database: {error}"
+msgstr "Banco: {error}"
+
+#: printer.py
+msgid "unavailable"
+msgstr "indisponível"
+
+#: printer.py
+msgid "No accounts are managed yet."
+msgstr "Ainda não há contas gerenciadas."
+
+#: printer.py
+msgid "Active login is not managed by kswap (not managed)"
+msgstr "O login ativo não é gerenciado pelo kswap (não gerenciado)"
+
+#: printer.py
+msgid "Not logged in"
+msgstr "Sem login"
+
+#: printer.py
+msgid "no reading"
+msgstr "sem leitura"
+
+#: retry.py
+msgid "{label} reached its usage limit"
+msgstr "{label} atingiu o limite de uso"
+
+#: retry.py
+msgid "switched to {label}; running the command again"
+msgstr "trocou para {label}; rodando o comando de novo"
+
+#: retry.py
+msgid "cannot run kiro-cli: {strerror}"
+msgstr "não foi possível rodar o kiro-cli: {strerror}"
+
+#: retry.py
+msgid "the usage limit was reached, but the live login is not a managed account; not switching"
+msgstr "o limite de uso foi atingido, mas o login ativo não é de uma conta gerenciada; não vai trocar"
+
+#: retry.py
+msgid "no other account to try ({message})"
+msgstr "nenhuma outra conta para tentar ({message})"
+
+#: retry.py
+msgid "could not switch to another account: {exc}"
+msgstr "não foi possível trocar para outra conta: {exc}"
+
+#: runs.py
+msgid "{label} has a `kswap run` in progress{who}; nothing was changed. Wait for it to end"
+msgstr "{label} tem um `kswap run` em andamento{who}; nada foi alterado. Espere ele terminar"
+
+#: runs.py
+msgid "{label}: the slot was updated from the login a `kswap run` left in its profile"
+msgstr "{label}: o slot foi atualizado com o login que um `kswap run` deixou no perfil"
+
+#: runs.py
+msgid "the login in the profile of {label} {why}; it was kept in unclaimed ({id})"
+msgstr "o login no perfil de {label} {why}; foi mantido em unclaimed ({id})"
+
+#: runs.py
+msgid "account {number} has no stored login"
+msgstr "a conta {number} não tem login guardado"
+
+#: runs.py
+msgid "the login was not saved to account {number}: {problem}; it was kept in unclaimed ({id})"
+msgstr "o login não foi salvo na conta {number}: {problem}; foi mantido em unclaimed ({id})"
+
+#: runs.py
+msgid "could not delete the profile of {label} ({failures}); delete {profile} by hand"
+msgstr "não foi possível apagar o perfil de {label} ({failures}); apague {profile} à mão"
+
+#: runs.py
+msgid "the run lock is not held"
+msgstr "o lock do run não está em posse"
+
+#: runs.py
+msgid "kiro-cli did not create its database in the profile {profile_kiro}"
+msgstr "o kiro-cli não criou o banco dele no perfil {profile_kiro}"
+
+#: runs.py
+msgid "was another account's"
+msgstr "era de outra conta"
+
+#: runs.py
+msgid "could not be saved to the slot ({problem})"
+msgstr "não pôde ser salvo no slot ({problem})"
+
+#: runs.py
+msgid "the login in the profile is no longer {label}'s; it was kept in unclaimed ({id})"
+msgstr "o login no perfil não é mais de {label}; foi mantido em unclaimed ({id})"
+
+#: runs.py
+msgid "the login was not saved to account {number}: {problem}"
+msgstr "o login não foi salvo na conta {number}: {problem}"
+
+#: runs.py
+msgid "the login stays in plain text in the profile of {label}: {exc}"
+msgstr "o login continua em texto puro no perfil de {label}: {exc}"
+
+#: runs.py
+msgid "refusing to use {path}: it is a symlink; remove it"
+msgstr "recusado: {path} é um link simbólico; remova-o"
+
+#: runs.py
+msgid "the accounts changed while starting; nothing was run, run the command again"
+msgstr "as contas mudaram durante a partida; nada foi executado, rode o comando de novo"
+
+#: settings.py
+msgid "one of {choices}"
+msgstr "um destes: {choices}"
+
+#: settings.py
+msgid "an integer from {lo} to {hi}"
+msgstr "um inteiro de {lo} a {hi}"
+
+#: settings.py
+msgid "unknown setting {key!r}; known: {known}"
+msgstr "configuração desconhecida {key!r}; conhecidas: {known}"
+
+#: settings.py
+msgid "{path}: expected an object with schemaVersion {schema_version}"
+msgstr "{path}: esperava-se um objeto com schemaVersion {schema_version}"
+
+#: settings.py
+msgid "{path}: 'settings' must be an object"
+msgstr "{path}: 'settings' deve ser um objeto"
+
+#: settings.py
+msgid "unknown setting {key!r} (did you mean {near!r}?); known: {known}"
+msgstr "configuração desconhecida {key!r} (você quis dizer {near!r}?); conhecidas: {known}"
+
+#: settings.py
+msgid "{key}: must be {describe}"
+msgstr "{key}: deve ser {describe}"
+
+#: settings.py
+msgid "{path} is not valid UTF-8 text (is it corrupted?)"
+msgstr "{path} não é um texto UTF-8 válido (está corrompido?)"
+
+#: settings.py
+msgid "cannot write {path}: {exc}"
+msgstr "não foi possível escrever {path}: {exc}"
+
+#: store.py
+msgid "{sequence_name} account {number}"
+msgstr "conta {number} em {sequence_name}"
+
+#: store.py
+msgid "{where}: missing field {key!r}"
+msgstr "{where}: falta o campo {key!r}"
+
+#: store.py
+msgid "{sequence_name}: sequence {sequence} does not match the accounts {keys}"
+msgstr "{sequence_name}: a sequência {sequence} não bate com as contas {keys}"
+
+#: store.py
+msgid "{sequence_name}: activeAccountNumber {active} is not an account"
+msgstr "{sequence_name}: activeAccountNumber {active} não é uma conta"
+
+#: store.py
+msgid "{sequence_name}: two accounts share one slot id"
+msgstr "{sequence_name}: duas contas dividem o mesmo id de slot"
+
+#: store.py
+msgid "{where}: must be a JSON object"
+msgstr "{where}: deve ser um objeto JSON"
+
+#: store.py
+msgid "{where}: unsupported schemaVersion {version!r}"
+msgstr "{where}: schemaVersion {version!r} não suportada"
+
+#: store.py
+msgid "{where}: 'rows' is missing"
+msgstr "{where}: falta 'rows'"
+
+#: store.py
+msgid "{where}: invalid alias, priority or threshold: {exc}"
+msgstr "{where}: alias, prioridade ou limite inválido: {exc}"
+
+#: store.py
+msgid "{where}: field 'disabled' must be true or false"
+msgstr "{where}: o campo 'disabled' deve ser true ou false"
+
+#: store.py
+msgid "{sequence_name}: account stored as {stored} says it is number {actual}"
+msgstr "{sequence_name}: a conta guardada como {stored} diz ser o número {actual}"
+
+#: store.py
+msgid "alias {alias!r} is used by accounts {seen} and {number}"
+msgstr "o alias {alias!r} é usado pelas contas {seen} e {number}"
+
+#: store.py
+msgid "{sequence_name}: {exc}"
+msgstr "{sequence_name}: {exc}"
+
+#: store.py
+msgid "{where}: rows.{group} must map text to text"
+msgstr "{where}: rows.{group} deve mapear texto para texto"
+
+#: store.py
+msgid "cannot read {path}: it is not UTF-8 text"
+msgstr "não foi possível ler {path}: não é um texto UTF-8"
+
+#: store.py
+msgid "no account number {number}"
+msgstr "não há conta de número {number}"
+
+#: store.py
+msgid "{target!r} matches accounts {numbers}; use the number or an alias"
+msgstr "{target!r} corresponde às contas {numbers}; use o número ou um alias"
+
+#: store.py
+msgid "no account matches {target!r}"
+msgstr "nenhuma conta corresponde a {target!r}"
+
+#: store.py
+msgid "slot file {id}.json of account {number} does not match the fingerprint in {sequence_name} (a `kswap add` or `kswap login` was interrupted); repair it with `kswap add` or `kswap login {number}` while logged in to that account"
+msgstr "o arquivo de slot {id}.json da conta {number} não bate com a impressão digital em {sequence_name} (um `kswap add` ou `kswap login` foi interrompido); repare com `kswap add` ou `kswap login {number}` estando logado nessa conta"
+
+#: store.py
+msgid "no unclaimed login {uid!r}"
+msgstr "não há login sem dono {uid!r}"
+
+#: store.py
+msgid "alias must be text"
+msgstr "o alias deve ser texto"
+
+#: store.py
+msgid "priority must be a whole number"
+msgstr "a prioridade deve ser um número inteiro"
+
+#: store.py
+msgid "alias {new_alias!r} is already used by account {number}"
+msgstr "o alias {new_alias!r} já é usado pela conta {number}"
+
+#: store.py
+msgid "no account number {target}"
+msgstr "não há conta de número {target}"
+
+#: store.py
+msgid "slot file {name} of account {number} is missing"
+msgstr "o arquivo de slot {name} da conta {number} está ausente"
+
+#: switcher.py
+msgid "Only one account is managed; there is nothing to switch to"
+msgstr "Só há uma conta gerenciada; não há para onde trocar"
+
+#: switcher.py
+msgid "No other enabled account has a stored login"
+msgstr "Nenhuma outra conta habilitada tem login guardado"
+
+#: switcher.py
+msgid "Every candidate account is out of credits"
+msgstr "Todas as contas candidatas estão sem créditos"
+
+#: switcher.py
+msgid "The live login does not belong to any managed account; nothing was changed. Run `kswap add` to keep it, or switch with --force to replace it"
+msgstr "O login ativo não pertence a nenhuma conta gerenciada; nada foi alterado. Rode `kswap add` para guardá-lo, ou troque com --force para substituí-lo"
+
+#: switcher.py
+msgid "kiro-cli is running (PID {listed}); it may keep using the previous login (not verified, POC-3)"
+msgstr "o kiro-cli está rodando (PID {listed}); ele pode continuar usando o login anterior (não verificado, POC-3)"
+
+#: switcher.py
+msgid "the live login was kept in unclaimed ({id})"
+msgstr "o login ativo foi mantido em unclaimed ({id})"
+
+#: switcher.py
+msgid "the accounts changed while switching; nothing was changed, run the command again"
+msgstr "as contas mudaram durante a troca; nada foi alterado, rode o comando de novo"
+
+#: switcher.py
+msgid "unknown strategy {strategy!r}; use one of {items}"
+msgstr "estratégia desconhecida {strategy!r}; use uma destas: {items}"
+
+#: switcher.py
+msgid "kiro-cli is running (PID {items}) and --require-idle was given; nothing was changed"
+msgstr "o kiro-cli está rodando (PID {items}) e --require-idle foi informado; nada foi alterado"
+
+#: switcher.py
+msgid "kiro-cli whoami reports {reported} but account {number} is {saved}"
+msgstr "o kiro-cli whoami informa {reported}, mas a conta {number} é {saved}"
+
+#: switcher.py
+msgid "{problem} and there is no live login to activate instead"
+msgstr "{problem} e não há login ativo para ativar no lugar"
+
+#: switcher.py
+msgid "the live login was not saved to account {number}: {problem}"
+msgstr "o login ativo não foi salvo na conta {number}: {problem}"
+
+#: switcher.py
+msgid "kiro-cli whoami failed ({exc}); the e-mail could not be verified"
+msgstr "o kiro-cli whoami falhou ({exc}); o e-mail não pôde ser verificado"
+
+#: switcher.py
+msgid "the login was switched, but the active account in sequence.json could not be updated ({exc}); the next kswap command repairs it"
+msgstr "o login foi trocado, mas a conta ativa no sequence.json não pôde ser atualizada ({exc}); o próximo comando do kswap a repara"
+
+#: switcher.py
+msgid "Activated {label}; there was no live login"
+msgstr "Ativou {label}; não havia login ativo"
+
+#: switcher.py
+msgid "Account {number} ({email}) is already active"
+msgstr "A conta {number} ({email}) já está ativa"
+
+#: transfer.py
+msgid "the export on stdout holds login credentials in plain text (tokens and client secrets); whatever captures this output can use them"
+msgstr "a exportação no stdout traz credenciais de login em texto puro (tokens e segredos de cliente); quem capturar esta saída pode usá-las"
+
+#: transfer.py
+msgid "no accounts to export: none are managed yet"
+msgstr "não há contas para exportar: nenhuma está gerenciada ainda"
+
+#: transfer.py
+msgid "an encrypted export needs a passphrase: set {env_passphrase} (the same one opens the file on import)"
+msgstr "uma exportação cifrada precisa de uma senha: defina {env_passphrase} (a mesma abre o arquivo no import)"
+
+#: transfer.py
+msgid "field {key!r} must be non-empty text"
+msgstr "o campo {key!r} deve ser um texto não vazio"
+
+#: transfer.py
+msgid "field {key!r} must not contain control characters"
+msgstr "o campo {key!r} não pode ter caracteres de controle"
+
+#: transfer.py
+msgid "'rows' must hold only auth_kv and state"
+msgstr "'rows' deve ter só auth_kv e state"
+
+#: transfer.py
+msgid "must be an object"
+msgstr "deve ser um objeto"
+
+#: transfer.py
+msgid "tokenType does not match the token in the rows"
+msgstr "tokenType não bate com o token das linhas"
+
+#: transfer.py
+msgid "fingerprint does not match the registration in the rows"
+msgstr "a impressão digital não bate com o registro das linhas"
+
+#: transfer.py
+msgid "field 'disabled' must be true or false"
+msgstr "o campo 'disabled' deve ser true ou false"
+
+#: transfer.py
+msgid "field 'usage' is not a credit reading"
+msgstr "o campo 'usage' não é uma leitura de crédito"
+
+#: transfer.py
+msgid "'settings' must be an object"
+msgstr "'settings' deve ser um objeto"
+
+#: transfer.py
+msgid "{src} is larger than {megabytes} MiB: not an export file"
+msgstr "{src} é maior que {megabytes} MiB: não é um arquivo de exportação"
+
+#: transfer.py
+msgid "`import -` reads an export from standard input; pipe the file into it (kswap import - < file.json)"
+msgstr "`import -` lê uma exportação da entrada padrão; mande o arquivo para ele por pipe (kswap import - < arquivo.json)"
+
+#: transfer.py
+msgid "standard input is larger than {megabytes} MiB: not an export file"
+msgstr "a entrada padrão é maior que {megabytes} MiB: não é um arquivo de exportação"
+
+#: transfer.py
+msgid "the file must hold a JSON object"
+msgstr "o arquivo deve conter um objeto JSON"
+
+#: transfer.py
+msgid "unsupported schemaVersion {version!r} (this kswap reads {format_version})"
+msgstr "schemaVersion {version!r} não suportada (este kswap lê {format_version})"
+
+#: transfer.py
+msgid "'accounts' must be a non-empty list"
+msgstr "'accounts' deve ser uma lista não vazia"
+
+#: transfer.py
+msgid "alias {alias!r} is already used by an account here; nothing was imported"
+msgstr "o alias {alias!r} já é usado por uma conta aqui; nada foi importado"
+
+#: transfer.py
+msgid "the input"
+msgstr "a entrada"
+
+#: transfer.py
+msgid "--force would delete {overflow} older unclaimed login(s) to keep {unclaimed_cap} (each overwritten slot keeps a copy there); free some with `kswap unclaimed --purge ID`, or add --prune-unclaimed to let the oldest go; nothing was imported"
+msgstr "--force apagaria {overflow} login(s) sem dono mais antigo(s) para manter {unclaimed_cap} (cada slot sobrescrito guarda uma cópia ali); libere alguns com `kswap unclaimed --purge ID`, ou acrescente --prune-unclaimed para deixar os mais antigos saírem; nada foi importado"
+
+#: transfer.py
+msgid "cannot write {out}: {strerror}"
+msgstr "não foi possível escrever {out}: {strerror}"
+
+#: transfer.py
+msgid "field {key!r} must be text or null"
+msgstr "o campo {key!r} deve ser texto ou null"
+
+#: transfer.py
+msgid "rows.{name} must map text to text"
+msgstr "rows.{name} deve mapear texto para texto"
+
+#: transfer.py
+msgid "settings: {exc}"
+msgstr "settings: {exc}"
+
+#: transfer.py
+msgid "{src} is not a regular file"
+msgstr "{src} não é um arquivo comum"
+
+#: transfer.py
+msgid "cannot read standard input: {reason}"
+msgstr "não foi possível ler a entrada padrão: {reason}"
+
+#: transfer.py
+msgid "cannot read {src}: {reason}"
+msgstr "não foi possível ler {src}: {reason}"
+
+#: transfer.py
+msgid "{label} is encrypted: set {env_passphrase} to the passphrase it was exported with"
+msgstr "{label} está cifrado: defina {env_passphrase} com a senha usada na exportação"
+
+#: transfer.py
+msgid "{label} does not hold UTF-8 text"
+msgstr "{label} não contém texto UTF-8"
+
+#: transfer.py
+msgid "{label} is not valid JSON: {exc}"
+msgstr "{label} não é um JSON válido: {exc}"
+
+#: transfer.py
+msgid "account #{index}: duplicates an earlier account in the file ({kind})"
+msgstr "conta #{index}: repete uma conta anterior do arquivo ({kind})"
+
+#: transfer.py
+msgid "account #{index}: {exc}"
+msgstr "conta #{index}: {exc}"
+
+#: transfer.py
+msgid "not UTF-8 text"
+msgstr "não é um texto UTF-8"
+
+#: transfer.py
+msgid "unreadable"
+msgstr "ilegível"
+
+#: tuiapp.py
+msgid "No accounts are managed yet; run `kswap add`"
+msgstr "Ainda não há contas gerenciadas; rode `kswap add`"
+
+#: tuiapp.py
+msgid "The live login is not managed by kswap; run `kswap add` to save it"
+msgstr "O login ativo não é gerenciado pelo kswap; rode `kswap add` para guardá-lo"
+
+#: tuiapp.py
+msgid "account {number}: {slot_problem}: its saved login is missing or is not this account's"
+msgstr "conta {number}: {slot_problem}: o login salvo dela está ausente ou não é o desta conta"
+
+#: tuiapp.py
+msgid "kiro-cli database: {db_error}"
+msgstr "banco do kiro-cli: {db_error}"
+
+#: tuiapp.py
+msgid " (warning: {warnings})"
+msgstr " (aviso: {warnings})"
+
+#: tuiapp.py
+msgid "Disabled account {number} ({email})"
+msgstr "Conta {number} ({email}) desabilitada"
+
+#: tuiapp.py
+msgid "Enabled account {number} ({email})"
+msgstr "Conta {number} ({email}) habilitada"
+
+#: tuiapp.py
+msgid "auto: {action}: {message}"
+msgstr "auto: {action}: {message}"
+
+#: tuiloop.py
+msgid "Checking the credit (auto)..."
+msgstr "Verificando o crédito (auto)..."
+
+#: tuiloop.py
+msgid "{text} (the list could not be read again: {error})"
+msgstr "{text} (não foi possível ler a lista de novo: {error})"
+
+#: tuiloop.py
+msgid "Switching to account {number}..."
+msgstr "Trocando para a conta {number}..."
+
+#: tuiloop.py
+msgid "Enabling account {number}..."
+msgstr "Habilitando a conta {number}..."
+
+#: tuiloop.py
+msgid "Disabling account {number}..."
+msgstr "Desabilitando a conta {number}..."
+
+#: tuiloop.py
+msgid "Auto-switch on: every {interval:g}s, at each account's threshold"
+msgstr "Troca automática ligada: a cada {interval:g}s, no limite de cada conta"
+
+#: tuiloop.py
+msgid "Auto-switch off"
+msgstr "Troca automática desligada"
+
+#: tuimodel.py
+msgid "up/down j/k move  Enter switch  r refresh  d enable/disable  a auto  w watch  q quit"
+msgstr "cima/baixo j/k move  Enter troca  r lê  d desabilita/habilita  a auto  w watch  q sai"
+
+#: tuimodel.py
+msgid "r refresh  q quit"
+msgstr "r lê  q sai"
+
+#: tuimodel.py
+msgid "{name} | auto {state} | updated {updated} | every {interval:g}s"
+msgstr "{name} | auto {state} | atualizado {updated} | a cada {interval:g}s"
+
+#: tuimodel.py
+msgid "Thr"
+msgstr "Lim."
+
+#: tuimodel.py
+msgid "Terminal too small ({width}x{height}); kswap needs at least {min_width}x{min_height}"
+msgstr "Terminal pequeno demais ({width}x{height}); o kswap precisa de pelo menos {min_width}x{min_height}"
+
+#: tuimodel.py
+msgid "  t tui"
+msgstr "  t tui"
+
+#: tuimodel.py
+msgid " (read-only)"
+msgstr " (só leitura)"
+
+#: tuimodel.py
+msgid "on"
+msgstr "ligada"
+
+#: tuimodel.py
+msgid "off"
+msgstr "desligada"
+
+#: tuiscreen.py
+msgid "use `kswap list` or `kswap status` instead"
+msgstr "use `kswap list` ou `kswap status` no lugar"
+
+#: tuiscreen.py
+msgid "the dashboard needs an interactive terminal (stdin and stdout must be a TTY); {fallback}"
+msgstr "o painel precisa de um terminal interativo (stdin e stdout devem ser um TTY); {fallback}"
+
+#: tuiscreen.py
+msgid "the dashboard cannot run with TERM={term}: set TERM to your terminal's type (for example xterm-256color); {fallback}"
+msgstr "o painel não roda com TERM={term}: defina TERM com o tipo do seu terminal (por exemplo xterm-256color); {fallback}"
+
+#: tuiscreen.py
+msgid "the terminal is too small ({width}x{height}); the dashboard needs at least {min_width}x{min_height}"
+msgstr "o terminal é pequeno demais ({width}x{height}); o painel precisa de pelo menos {min_width}x{min_height}"
+
+#: tuiscreen.py
+msgid "this Python has no curses module (_curses), which the dashboard needs; {fallback}"
+msgstr "este Python não tem o módulo curses (_curses), de que o painel precisa; {fallback}"
+
+#: tuiscreen.py
+msgid "curses could not start on TERM={term!r} ({exc}); {fallback}"
+msgstr "o curses não conseguiu iniciar com TERM={term!r} ({exc}); {fallback}"
+
+#: tuiscreen.py
+msgid "(unset)"
+msgstr "(não definido)"
+
+#: vault.py
+msgid "set {env_passphrase} to the passphrase (the same one `kswap encryption enable` used) or unlock the desktop keyring that holds it"
+msgstr "defina {env_passphrase} com a senha (a mesma que o `kswap encryption enable` usou) ou destrave o chaveiro da área de trabalho que a guarda"
+
+#: vault.py
+msgid "{state_name}: not an encryption state of this version"
+msgstr "{state_name}: não é um estado de criptografia desta versão"
+
+#: vault.py
+msgid "the stored logins are encrypted and no passphrase is available: {key_hint}"
+msgstr "os logins guardados estão cifrados e não há senha disponível: {key_hint}"
+
+#: vault.py
+msgid "{name} is encrypted but {state_name} is gone; restore {state_name} from a copy"
+msgstr "{name} está cifrado, mas {state_name} sumiu; restaure {state_name} de uma cópia"
+
+#: vault.py
+msgid "cannot read {state_name}: {reason}"
+msgstr "não foi possível ler {state_name}: {reason}"
+
+#: vault.py
+msgid "the passphrase from {source} does not open the encrypted data; {key_hint}"
+msgstr "a senha vinda de {source} não abre os dados cifrados; {key_hint}"
+
+#: vault.py
+msgid "{path} does not hold UTF-8 text"
+msgstr "{path} não contém texto UTF-8"
+
+#: cliparse.py
+msgid "unknown ide command {command!r}; use list, status, add, switch or remove"
+msgstr "comando de ide desconhecido {command!r}; use list, status, add, switch ou remove"
+
+#: cliparse.py
+msgid "unknown encryption command {command!r}; use {verbs}"
+msgstr "comando de encryption desconhecido {command!r}; use {verbs}"
+
+#: cliparse.py
+msgid "unknown shell {shell!r}; use one of {shells}"
+msgstr "shell desconhecido {shell!r}; use um destes: {shells}"
+
+#: cliparse.py
+msgid "{flag} only applies to ide {verbs}"
+msgstr "{flag} só vale para ide {verbs}"

@@ -43,6 +43,7 @@ from .strategy import (
     rotate,
 )
 from .usage import parse_timestamp
+from .i18n import N_, _
 
 SCHEMA_VERSION = 1
 STRATEGIES = ("rotate", "best", "next-available")
@@ -51,11 +52,11 @@ REASON_ACTIVATED = "activated"
 REASON_UNMANAGED = "unmanaged-account"
 DEFAULT_TTL_SECONDS = 300.0
 
-_NO_SWITCH_MESSAGES = {
-    REASON_ONE_ACCOUNT: "Only one account is managed; there is nothing to switch to",
-    REASON_NO_TARGET: "No other enabled account has a stored login",
-    REASON_EXHAUSTED: "Every candidate account is out of credits",
-    REASON_UNMANAGED: (
+_NO_SWITCH_MESSAGES = {  # msgids: `_()` translates them where they are shown
+    REASON_ONE_ACCOUNT: N_("Only one account is managed; there is nothing to switch to"),
+    REASON_NO_TARGET: N_("No other enabled account has a stored login"),
+    REASON_EXHAUSTED: N_("Every candidate account is out of credits"),
+    REASON_UNMANAGED: N_(
         "The live login does not belong to any managed account; nothing was changed. "
         "Run `kswap add` to keep it, or switch with --force to replace it"
     ),
@@ -218,9 +219,9 @@ class _Decision:
         rows = self.store.read_slot(self.target)
         if rows.token_type is not None:
             return rows
-        problem = f"account {self.target.number} has no stored login"
+        problem = _("account {number} has no stored login", number=self.target.number)
         if no_login:
-            raise EmptyLiveLogin(f"{problem} and there is no live login to activate instead")
+            raise EmptyLiveLogin(_("{problem} and there is no live login to activate instead", problem=problem))
         raise ConfigError(problem)
 
     def _keep_unsaved(self, live: AccountRows, target_rows: AccountRows) -> None:
@@ -229,8 +230,8 @@ class _Decision:
         if live.auth_kv == target_rows.auth_kv:
             return
         stash = self.store.stash_unclaimed_report(live)
-        self.warnings.append(f"the live login was kept in unclaimed ({stash.id})")
-        self.warnings.extend(f"unclaimed login {gone} was dropped to keep {UNCLAIMED_CAP}" for gone in stash.pruned)
+        self.warnings.append(_("the live login was kept in unclaimed ({id})", id=stash.id))
+        self.warnings.extend(_("unclaimed login {gone} was dropped to keep {unclaimed_cap}", gone=gone, unclaimed_cap=UNCLAIMED_CAP) for gone in stash.pruned)
 
     def _write_back(self, live: AccountRows, owner: Account, target_rows: AccountRows) -> None:
         """Save the live login (possibly refreshed by kiro-cli) in the owner's slot, before the COMMIT.
@@ -240,7 +241,7 @@ class _Decision:
         previous = self.store.read_slot(owner)
         problem = writeback_problem(live, previous)
         if problem is not None:
-            self.warnings.append(f"the live login was not saved to account {owner.number}: {problem}")
+            self.warnings.append(_("the live login was not saved to account {number}: {problem}", number=owner.number, problem=problem))
             if live.auth_kv != previous.auth_kv:
                 self._keep_unsaved(live, target_rows)
             return
@@ -269,20 +270,20 @@ def _whoami_or_unknown(cli, env: Mapping[str, str], warnings: list[str]) -> WhoA
     try:
         return whoami(cli, env)
     except KiroCliError as exc:
-        warnings.append(f"kiro-cli whoami failed ({exc}); the e-mail could not be verified")
+        warnings.append(_("kiro-cli whoami failed ({exc}); the e-mail could not be verified", exc=exc))
         return WhoAmI(None, None, None, None)
 
 
 def _same_account(roster: Roster, picked: Account) -> Account:
     current = roster.accounts.get(picked.number)
     if current is None or current.id != picked.id:
-        raise ConfigError("the accounts changed while switching; nothing was changed, run the command again")
+        raise ConfigError(_("the accounts changed while switching; nothing was changed, run the command again"))
     return current
 
 
 def _running_warning(pids: list[int]) -> str:
     listed = ", ".join(str(p) for p in pids)
-    return f"kiro-cli is running (PID {listed}); it may keep using the previous login (not verified, POC-3)"
+    return _("kiro-cli is running (PID {listed}); it may keep using the previous login (not verified, POC-3)", listed=listed)
 
 
 def _final_reason(reason: str, swap: SwapResult) -> str:
@@ -293,12 +294,12 @@ def _final_reason(reason: str, swap: SwapResult) -> str:
 
 
 def _message(reason: str, target: Account) -> str:
-    label = printable(f"account {target.number} ({target.email})")
+    label = printable(_("account {number} ({email})", number=target.number, email=target.email))
     return {
-        REASON_SWITCHED: f"Switched to {label}",
-        REASON_ACTIVATED: f"Activated {label}; there was no live login",
-        REASON_ALREADY_ACTIVE: f"Account {target.number} ({printable(target.email)}) is already active",
-    }.get(reason) or _NO_SWITCH_MESSAGES[reason]
+        REASON_SWITCHED: _("Switched to {label}", label=label),
+        REASON_ACTIVATED: _("Activated {label}; there was no live login", label=label),
+        REASON_ALREADY_ACTIVE: _("Account {number} ({email}) is already active", number=target.number, email=printable(target.email)),
+    }.get(reason) or _(_NO_SWITCH_MESSAGES[reason])
 
 
 def _save_active(store: Store, roster: Roster, number: int, warnings: list[str]) -> None:
@@ -308,8 +309,8 @@ def _save_active(store: Store, roster: Roster, number: int, warnings: list[str])
         store.save(replace(roster, active=number))
     except (KswapError, OSError) as exc:
         warnings.append(
-            f"the login was switched, but the active account in sequence.json could not be updated ({exc}); "
-            "the next kswap command repairs it"
+            _("the login was switched, but the active account in sequence.json could not be updated ({exc}); "
+              "the next kswap command repairs it", exc=exc)
         )
 
 
@@ -357,16 +358,16 @@ def switch_to(
     `active`. `--force` to the account that is already live is a no-op (`already-active`).
     """
     if strategy not in STRATEGIES:
-        raise ConfigError(f"unknown strategy {strategy!r}; use one of {', '.join(STRATEGIES)}")
+        raise ConfigError(_("unknown strategy {strategy!r}; use one of {items}", strategy=strategy, items=', '.join(STRATEGIES)))
     roster = store.load()
     if not roster.accounts:
-        raise ConfigError("No accounts are managed yet; run `kswap add` first")
+        raise ConfigError(_("No accounts are managed yet; run `kswap add` first"))
     live = read_account_rows(paths.kiro_db())
     seen = live_identity(live)
     pick = _pick(store, roster, live, target, strategy, usages or {}, ttl, now or datetime.now(timezone.utc))
     pids = running_pids(cli)
     if pids and require_idle and pick.account is not None:
-        raise KiroCliRunning(f"kiro-cli is running (PID {', '.join(map(str, pids))}) and --require-idle was given; nothing was changed")
+        raise KiroCliRunning(_("kiro-cli is running (PID {items}) and --require-idle was given; nothing was changed", items=', '.join(map(str, pids))))
     warnings = [_running_warning(pids)] if pids else []
     running = bool(pids)
     active = _active_number(roster, live)
@@ -385,11 +386,12 @@ def switch_to(
 
 def _no_target(roster: Roster, active: int | None, pick: _Pick, warnings: list[str], running: bool) -> SwitchResult:
     current = roster.accounts.get(active) if active is not None else None
-    return SwitchResult(False, current, None, pick.strategy, pick.reason, _NO_SWITCH_MESSAGES[pick.reason], tuple(warnings), running)
+    return SwitchResult(False, current, None, pick.strategy, pick.reason, _(_NO_SWITCH_MESSAGES[pick.reason]), tuple(warnings), running)
 
 
 def _warn_if_whoami_disagrees(cli, env: Mapping[str, str], target: Account, warnings: list[str]) -> None:
     """DD-6: the informative check after the switch; a mismatch warns and never rolls back."""
     seen = _whoami_or_unknown(cli, env, warnings)
     if seen.email and seen.email.lower() != target.email.lower():
-        warnings.append(f"kiro-cli whoami reports {printable(seen.email)} but account {target.number} is {printable(target.email)}")
+        warnings.append(_("kiro-cli whoami reports {reported} but account {number} is {saved}",
+                          reported=printable(seen.email), number=target.number, saved=printable(target.email)))

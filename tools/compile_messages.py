@@ -44,7 +44,7 @@ class Marked:
 
     msgid: str
     where: str
-    params: frozenset[str] | None  # keyword names of a `_()` call; None for N_()
+    params: frozenset[str] | None  # keyword names of a `_()` call; None for N_() and for a call with **kwargs
 
 
 # --- .po ----------------------------------------------------------------------------------------------------
@@ -150,7 +150,8 @@ def marked_messages(source: Path = SOURCE) -> list[Marked]:
                 continue
             first = node.args[0]
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                params = frozenset(k.arg for k in node.keywords if k.arg) if node.func.id == "_" else None
+                keywords = {k.arg for k in node.keywords}
+                params = frozenset(keywords) if node.func.id == "_" and None not in keywords else None  # None: N_ or **kwargs, not checked
                 found.append(Marked(first.value, f"{path.name}:{node.lineno}", params))
     return found
 
@@ -161,6 +162,18 @@ def placeholders(text: str) -> list[tuple[str, str]]:
 
 
 # --- checks -------------------------------------------------------------------------------------------------
+
+
+def source_problems(marked: list[Marked]) -> list[str]:
+    """A `_("... {name}", name=...)` call whose keywords are not exactly the placeholders of its msgid."""
+    problems = []
+    for item in marked:
+        if item.params is None:
+            continue
+        names = {name for name, _spec in placeholders(item.msgid)}
+        if names != set(item.params):
+            problems.append(f"{item.where}: placeholders {sorted(names)} but keywords {sorted(item.params)} in {item.msgid!r}")
+    return problems
 
 
 def catalog_problems(po_path: Path, marked: list[Marked]) -> list[str]:
@@ -218,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{update_all(marked, LOCALES)} entries added")
         return 0
     if "--check" in args:
-        problems = [problem for po_path in po_files(LOCALES) for problem in catalog_problems(po_path, marked)]
+        problems = source_problems(marked) + [problem for po_path in po_files(LOCALES) for problem in catalog_problems(po_path, marked)]
         print("\n".join(problems) if problems else "catalogs are up to date")
         return 1 if problems else 0
     for path in compile_all(LOCALES):

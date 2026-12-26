@@ -20,6 +20,7 @@ import secrets
 from typing import Any
 
 from .exceptions import EncryptionError, EncryptionUnavailable, WrongPassphrase
+from .i18n import N_, _
 
 MARKER = "kswapEncrypted"
 FORMAT_VERSION = 1
@@ -31,14 +32,14 @@ MAX_N, MAX_R, MAX_P = 2**17, 8, 4  # what a file is allowed to ask for: a hostil
 AAD_FILE = b"kiro-swap file v1"
 AAD_DATA_KEY = b"kiro-swap data key v1"
 AAD_EXPORT = b"kiro-swap export v1"
-INSTALL_HINT = "install the extra: pipx install 'kiro-swap[encryption]' (or uv tool install 'kiro-swap[encryption]')"
+INSTALL_HINT = N_("install the extra: pipx install 'kiro-swap[encryption]' (or uv tool install 'kiro-swap[encryption]')")  # a msgid
 
 
 def _aesgcm(key: bytes):
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError:
-        raise EncryptionUnavailable(f"encryption needs the `cryptography` package, which is not installed; {INSTALL_HINT}") from None
+        raise EncryptionUnavailable(_("encryption needs the `cryptography` package, which is not installed; {install_hint}", install_hint=_(INSTALL_HINT))) from None
     return AESGCM(key)
 
 
@@ -64,16 +65,16 @@ def _unb64(value: Any, what: str) -> bytes:
     try:
         return base64.b64decode(value, validate=True)
     except (binascii.Error, ValueError, TypeError):
-        raise EncryptionError(f"damaged encrypted data: {what} is not base64") from None
+        raise EncryptionError(_("damaged encrypted data: {what} is not base64", what=what)) from None
 
 
 def _check_kdf(kdf: Any) -> tuple[bytes, int, int, int]:
     if not isinstance(kdf, dict) or kdf.get("name") != "scrypt":
-        raise EncryptionError("damaged encrypted data: unknown key derivation")
+        raise EncryptionError(_("damaged encrypted data: unknown key derivation"))
     n, r, p = kdf.get("n"), kdf.get("r"), kdf.get("p")
     ints = all(isinstance(v, int) and not isinstance(v, bool) for v in (n, r, p))
     if not ints or not (2 <= n <= MAX_N and n & (n - 1) == 0 and 1 <= r <= MAX_R and 1 <= p <= MAX_P):
-        raise EncryptionError("damaged encrypted data: key derivation parameters out of range")
+        raise EncryptionError(_("damaged encrypted data: key derivation parameters out of range"))
     return _unb64(kdf.get("salt"), "salt"), n, r, p
 
 
@@ -82,7 +83,7 @@ def _scrypt(passphrase: str, salt: bytes, n: int, r: int, p: int) -> bytes:
     try:
         return hashlib.scrypt(passphrase.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=KEY_BYTES, maxmem=130 * n * r + 2**20)
     except (AttributeError, ValueError) as exc:  # no scrypt in this Python's OpenSSL, or parameters it refuses
-        raise EncryptionError(f"this Python cannot derive the key (scrypt): {exc}") from None
+        raise EncryptionError(_("this Python cannot derive the key (scrypt): {exc}", exc=exc)) from None
 
 
 def derive_key(passphrase: str, kdf: dict[str, Any]) -> bytes:
@@ -119,21 +120,22 @@ def is_sealed(text: str) -> bool:
 def open_envelope(key: bytes, raw: dict[str, Any], aad: bytes) -> bytes:
     """The plaintext of a parsed envelope; WrongPassphrase when the key or the data are not right."""
     if raw.get(MARKER) != FORMAT_VERSION:
-        raise EncryptionError(f"unsupported encrypted format {raw.get(MARKER)!r} (this kswap reads {FORMAT_VERSION})")
+        raise EncryptionError(_("unsupported encrypted format {raw!r} (this kswap reads {format_version})",
+                                raw=raw.get(MARKER), format_version=FORMAT_VERSION))
     nonce, body = _unb64(raw.get("nonce"), "nonce"), _unb64(raw.get("data"), "data")
     if len(nonce) != NONCE_BYTES:
-        raise EncryptionError("damaged encrypted data: bad nonce")
+        raise EncryptionError(_("damaged encrypted data: bad nonce"))
     aead = _aesgcm(key)
     try:
         return aead.decrypt(nonce, body, aad)
     except Exception:  # InvalidTag is the expected one; whatever it is, the data did not open and carries no detail
-        raise WrongPassphrase("cannot decrypt: the passphrase is wrong or the data is damaged") from None
+        raise WrongPassphrase(_("cannot decrypt: the passphrase is wrong or the data is damaged")) from None
 
 
 def open_text(key: bytes, text: str, aad: bytes) -> bytes:
     raw = envelope(text)
     if raw is None:
-        raise EncryptionError("the data is not encrypted by kswap")
+        raise EncryptionError(_("the data is not encrypted by kswap"))
     return open_envelope(key, raw, aad)
 
 
@@ -164,5 +166,5 @@ def seal_with_passphrase(data: bytes, passphrase: str) -> str:
 def open_with_passphrase(text: str, passphrase: str) -> bytes:
     raw = envelope(text)
     if raw is None:
-        raise EncryptionError("the data is not encrypted by kswap")
+        raise EncryptionError(_("the data is not encrypted by kswap"))
     return open_envelope(derive_key(passphrase, raw.get("kdf")), raw, AAD_EXPORT)
