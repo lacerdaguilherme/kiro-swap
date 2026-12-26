@@ -8,8 +8,10 @@ live login back to its slot, and keeps the backup and unclaimed rules), and the 
 came: `--resume` is never added. Each account is tried at most once, so the loop ends; when no account is left
 the last exit code and stderr are the result.
 
-stdout is the user's own and so is stdin when it is a terminal. A piped or redirected stdin is read once, kept
-(up to MAX_STDIN_BYTES) and given to every run, so the run as the next account gets the same input as the first.
+stdout is the user's own and so is stdin when it is a terminal. A regular file as stdin is handed to the child as
+it is, and put back at the offset it had before every run, so the run as the next account reads the same input as
+the first. A pipe cannot be rewound: it is read once, kept (up to MAX_STDIN_BYTES) and given to every run, which means
+`exec` consumes a piped stdin (all of it, or the first MAX_STDIN_BYTES) whether or not kiro-cli reads it.
 stderr is passed through as it arrives and only its tail is kept to look for the marker. That makes this command
 for non-interactive use (`chat --no-interactive ...`): an interactive session should use `kswap run` or a plain
 kiro-cli.
@@ -21,6 +23,8 @@ The `auto` cooldown does not hold a retry back (kiro-cli itself refused the acco
 from __future__ import annotations
 
 import os
+import select
+import stat
 import subprocess
 import sys
 import threading
@@ -45,7 +49,7 @@ DEFAULT_STRATEGY = "best"
 
 MAX_STDIN_BYTES = 64 * 1024 * 1024  # what a piped stdin may hold to be given again to the next run
 
-ChildRunner = Callable[[Sequence[str], Mapping[str, str], "StdinTee | None"], "tuple[int, str]"]
+ChildRunner = Callable[[Sequence[str], Mapping[str, str], "StdinSource | None"], "tuple[int, str]"]
 Notify = Callable[[str], None]
 
 
@@ -88,9 +92,11 @@ class StdinTee:
             self._cond.notify_all()
 
     def feed(self, sink, stop: threading.Event) -> None:
-        """Write the whole input to `sink` as it comes, then close it; ends early when the run is over (`stop`)."""
+        """Write the whole input to `sink` as it comes, then close it; ends early when the run is over (`stop`).
+        The pipe is written without blocking, so a descendant that holds its read end open cannot hold this thread."""
         sent = 0
         try:
+            os.set_blocking(sink.fileno(), False)
             while True:
                 with self._cond:
                     self._cond.wait_for(lambda: stop.is_set() or self._done or len(self._data) > sent)
@@ -98,10 +104,8 @@ class StdinTee:
                     finished = self._done and not chunk
                 if stop.is_set() or finished:
                     return
-                sink.write(chunk)
-                sink.flush()
-                sent += len(chunk)
-        except OSError:  # the child closed its stdin or exited
+                sent += self._write_all(sink.fileno(), chunk, stop)
+        except (OSError, ValueError):  # the child closed its stdin or exited
             return
         finally:
             try:
@@ -109,26 +113,63 @@ class StdinTee:
             except OSError:
                 pass
 
+    @staticmethod
+    def _write_all(fd: int, chunk: bytes, stop: threading.Event) -> int:
+        """Write `chunk` to the non-blocking `fd`, waiting for room in short steps; stops early when `stop` is set."""
+        view, poller = memoryview(chunk), select.poll()
+        poller.register(fd, select.POLLOUT)
+        while view and not stop.is_set():
+            try:
+                view = view[os.write(fd, view):]
+            except BlockingIOError:
+                poller.poll(100)
+        return len(chunk) - len(view)
 
-def tee_for(fd: int) -> StdinTee | None:
-    """A tee for `fd` unless it is a terminal (or not open), which the child keeps using directly."""
+
+class FileStdin:
+    """A regular file as stdin: the child gets the descriptor itself (nothing is read ahead, nothing is cut), and every
+    run starts at the offset the file had when this was made, so a retry reads what the first run read."""
+
+    overflowed = False
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self._start = os.lseek(fd, 0, os.SEEK_CUR)
+
+    def rewind(self) -> None:
+        os.lseek(self.fd, self._start, os.SEEK_SET)
+
+
+StdinSource = StdinTee | FileStdin
+
+
+def tee_for(fd: int) -> StdinSource | None:
+    """What gives `fd` to every run: nothing for a terminal (or a descriptor that is not open), which the child keeps
+    using directly; the file itself for a regular file; a tee for a pipe or anything else that cannot be rewound."""
     try:
-        return None if os.isatty(fd) else StdinTee(fd)
+        if os.isatty(fd):
+            return None
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            return FileStdin(fd)
+        return StdinTee(fd)
     except OSError:
         return None
 
 
-def run_child(argv: Sequence[str], env: Mapping[str, str], stdin: StdinTee | None = None) -> tuple[int, str]:
+def run_child(argv: Sequence[str], env: Mapping[str, str], stdin: StdinSource | None = None) -> tuple[int, str]:
     """Run `argv`; stdout goes to ours, stderr as it arrives, stdin from `stdin` (None: ours). Returns (exit code, the tail of stderr)."""
+    if isinstance(stdin, FileStdin):
+        stdin.rewind()
     try:
-        child = subprocess.Popen(list(argv), env=dict(env), stderr=subprocess.PIPE, stdin=None if stdin is None else subprocess.PIPE)
+        child = subprocess.Popen(list(argv), env=dict(env), stderr=subprocess.PIPE,
+                                 stdin=stdin.fd if isinstance(stdin, FileStdin) else None if stdin is None else subprocess.PIPE)
     except OSError as exc:
         raise KiroCliError(_("cannot run kiro-cli: {strerror}", strerror=exc.strerror or exc)) from None
     tail = bytearray()
     pump = threading.Thread(target=_pump, args=(child, tail), daemon=True)
     pump.start()
     stop = threading.Event()
-    feeder = None if stdin is None else threading.Thread(target=stdin.feed, args=(child.stdin, stop), daemon=True)
+    feeder = threading.Thread(target=stdin.feed, args=(child.stdin, stop), daemon=True) if isinstance(stdin, StdinTee) else None
     if feeder is not None:
         feeder.start()
     with runs.forward_signals(child):
@@ -139,9 +180,9 @@ def run_child(argv: Sequence[str], env: Mapping[str, str], stdin: StdinTee | Non
             except KeyboardInterrupt:  # Ctrl-C reached the child as well: wait for it
                 continue
     stop.set()
-    if stdin is not None and feeder is not None:
+    if isinstance(stdin, StdinTee) and feeder is not None:
         stdin.wake()
-        feeder.join()
+        feeder.join(timeout=2.0)  # the feeder never blocks for long; a daemon thread must still never hold the command
     pump.join()
     return code, tail.decode(errors="replace")
 

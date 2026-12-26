@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+import time
 
 import pytest
 from helpers_exec import exhausted, healthy, make_exec_kiro, user_calls
@@ -224,16 +226,80 @@ def test_a_run_that_does_not_read_its_standard_input_still_ends(world, tmp_path)
         os.close(fd)
 
 
-def test_a_standard_input_over_the_limit_is_cut_and_said(world, tmp_path, monkeypatch):
+def _pipe_with(data: bytes, *, keep_open: bool = False):
+    """The read end of a pipe that holds `data` (the write end is closed unless `keep_open`)."""
+    read_end, write_end = os.pipe()
+    os.write(write_end, data)
+    if keep_open:
+        return read_end, write_end
+    os.close(write_end)
+    return read_end, None
+
+
+def test_a_piped_standard_input_over_the_limit_is_cut_and_said(world, monkeypatch):
     monkeypatch.setattr(retry, "MAX_STDIN_BYTES", 10)
     _kiro(world, exhausted("a", reads_stdin=True), healthy("b", reads_stdin=True))
-    fd = _stdin_of(tmp_path, b"0123456789ABCDEF")
+    fd, _ = _pipe_with(b"0123456789ABCDEF")
     try:
         retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS)
     finally:
         os.close(fd)
     assert [c["stdin"] for c in user_calls(world.cli_dir)] == ["0123456789"] * 2
     assert any("larger than" in n for n in notes) and sum("larger than" in n for n in notes) == 1
+
+
+def test_a_piped_standard_input_is_given_again_to_the_retry(world):
+    _kiro(world, exhausted("a", reads_stdin=True), healthy("b", reads_stdin=True))
+    fd, _ = _pipe_with(b"write a haiku\n")
+    try:
+        assert retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS) == 0
+    finally:
+        os.close(fd)
+    assert [c["stdin"] for c in user_calls(world.cli_dir)] == ["write a haiku\n"] * 2
+
+
+def test_a_regular_file_as_standard_input_is_not_read_ahead_or_cut(world, tmp_path, monkeypatch):
+    """A file is not teed: the child reads it, and the retry starts again from where the first run began."""
+    monkeypatch.setattr(retry, "MAX_STDIN_BYTES", 10)
+    _kiro(world, exhausted("a", reads_stdin=True), healthy("b", reads_stdin=True))
+    fd = _stdin_of(tmp_path, b"0123456789ABCDEF")
+    os.lseek(fd, 4, os.SEEK_SET)  # the caller had already read 4 bytes
+    try:
+        retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS)
+    finally:
+        os.close(fd)
+    assert [c["stdin"] for c in user_calls(world.cli_dir)] == ["456789ABCDEF"] * 2
+    assert not any("larger than" in n for n in notes)
+
+
+def test_a_regular_file_the_child_does_not_read_is_left_where_it_was(world, tmp_path):
+    """`while read l; do kswap exec ...; done < list.txt` keeps its place when the child takes its prompt from argv."""
+    _kiro(world, healthy("a"))
+    fd = _stdin_of(tmp_path, b"line 1\nline 2\n")
+    os.lseek(fd, 7, os.SEEK_SET)
+    try:
+        assert retry.exec_with_retry(_ctx(world, stdin_fd=fd), ARGS) == 0
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 7
+    finally:
+        os.close(fd)
+
+
+def test_run_child_does_not_wait_for_a_descendant_that_holds_the_standard_input_open(tmp_path):
+    """The child exits, a descendant keeps the read end of its stdin: the feeder must not block `run_child`."""
+    script = tmp_path / "leaves-a-holder"
+    script.write_text(f"#!{sys.executable}\nimport subprocess, sys\n"
+                      f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(4)'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+    script.chmod(0o755)
+    read_end, write_end = _pipe_with(b"", keep_open=True)
+    writer = threading.Thread(target=lambda: (os.write(write_end, b"x" * 300_000), os.close(write_end)), daemon=True)
+    writer.start()
+    tee = retry.StdinTee(read_end)
+    started = time.monotonic()
+    try:
+        code, _tail = retry.run_child([str(script)], {}, tee)
+    finally:
+        os.close(read_end)
+    assert code == 0 and time.monotonic() - started < 3.0
 
 
 def test_a_terminal_is_left_to_the_child(world, monkeypatch):
