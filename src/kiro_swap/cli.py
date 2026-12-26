@@ -128,7 +128,7 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed",
 )
 _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
            "--interval", "--cooldown", "--threshold")
@@ -164,6 +164,7 @@ _FLAG_HELP = {
     "--yes": "answer yes to the [y/N] question of add, remove and purge",
     "--force-active": "remove: also remove the account kiro-cli is logged in to",
     "--print-secrets": "export: allow writing credentials to stdout",
+    "--prune-unclaimed": "import --force: let the oldest unclaimed logins go when the copies it keeps do not fit",
     "--unset": "alias, priority, threshold: clear the value",
     "--alias": "add, login: alias for the account",
     "--account": "export: only this account",
@@ -242,6 +243,7 @@ RULES: tuple[Rule, ...] = (
     Rule("alias", "--alias", "add and login", _only("add", "login")),
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
+    Rule("prune_unclaimed", "--prune-unclaimed", "'import'", _only("import")),
     Rule("unset", "--unset", "alias, priority and threshold", _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
     Rule("identity_provider", "--identity-provider", "'login'", _only("login")),
@@ -294,6 +296,8 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
         raise UsageError(f"'{command} --unset' takes exactly one account")
     if command == "unclaimed" and args.purge_id == "":
         raise UsageError("'unclaimed --purge' requires a non-empty ID")
+    if command == "import" and args.prune_unclaimed and not args.force:
+        raise UsageError("--prune-unclaimed only applies together with --force")
     if command == "export" and operands[0] == "-" and not args.print_secrets:
         raise UsageError("exporting to stdout prints credentials in plain text; add --print-secrets or give a file path")
 
@@ -634,7 +638,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
 def _cmd_import(args: argparse.Namespace) -> int:
     if args.force:
         _warn("--force overwrites the slot of an account that already exists")
-    summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force)
+    summary = transfer.import_accounts(_store(), Path(args.operands[0]), force=args.force, prune_unclaimed=args.prune_unclaimed)
     if summary.kept:
         _warn(f"the login each replaced slot held is kept under `kswap unclaimed` ({', '.join(summary.kept)})")
     for gone in summary.pruned:
@@ -726,6 +730,8 @@ def _run(args: argparse.Namespace) -> int:
         return _cmd_help(args)
     if args.command not in ROOT_EXEMPT:
         _refuse_root()
+        for number in _store().repair_pending():  # a kswap killed mid-write left a slot ahead of the roster
+            _warn(f"repaired account {number}: its saved login had a new registration that sequence.json did not know yet")
     return HANDLERS[args.command](args)
 
 

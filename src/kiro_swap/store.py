@@ -18,8 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from .exceptions import AmbiguousAccount, ConfigError, StoreError, ValidationError
+from .exceptions import AmbiguousAccount, ConfigError, KswapError, StoreError, ValidationError
 from .fsutil import atomic_write_json, ensure_dir, read_json
+from .locking import FileLock
 from .models import (
     Account,
     AccountRows,
@@ -33,6 +34,8 @@ UNCLAIMED_CAP = 5
 SEQUENCE_NAME = "sequence.json"
 CREDENTIALS_DIR = "credentials"
 UNCLAIMED_DIR = "unclaimed"
+PENDING_DIR = "pending"
+LOCK_NAME = ".lock"
 
 _ID_RE = re.compile(r"[0-9a-f]{8}")
 _DIGITS_RE = re.compile(r"[0-9]+")
@@ -322,16 +325,19 @@ class Store:
             if not (path.exists() or path.is_symlink()):
                 return candidate
 
-    def read_slot(self, account: Account) -> AccountRows:
+    def _slot_rows(self, account: Account) -> AccountRows:
         path = self._slot_path(account.id)
         try:
             raw = _load_json(path)
         except FileNotFoundError:
             raise StoreError(f"slot file {path.name} of account {account.number} is missing") from None
-        rows = _rows_from_json(raw, path.name)
+        return _rows_from_json(raw, path.name)
+
+    def read_slot(self, account: Account) -> AccountRows:
+        rows = self._slot_rows(account)
         if account.fingerprint is not None and rows.fingerprint != account.fingerprint:
             raise StoreError(
-                f"slot file {path.name} of account {account.number} does not match the fingerprint in {SEQUENCE_NAME} "
+                f"slot file {account.id}.json of account {account.number} does not match the fingerprint in {SEQUENCE_NAME} "
                 f"(a `kswap add` or `kswap login` was interrupted); repair it with `kswap add` or "
                 f"`kswap login {account.number}` while logged in to that account"
             )
@@ -344,6 +350,50 @@ class Store:
 
     def delete_slot(self, account_id: str) -> None:
         self._slot_path(account_id).unlink(missing_ok=True)
+
+    # a slot written ahead of the roster (a login whose fingerprint changed), made good by the next command
+
+    def _pending_path(self, account_id: str) -> Path:
+        return self._slot_path(account_id, folder=PENDING_DIR)
+
+    def mark_pending(self, account_id: str, fingerprint: str | None) -> None:
+        """Before a slot gets a new fingerprint that the roster does not hold yet: note what the roster must say
+        once the slot is written. `repair_pending` finishes the job if the process dies in between."""
+        path = self._pending_path(account_id)
+        ensure_dir(path.parent)
+        atomic_write_json(path, {"schemaVersion": SCHEMA_VERSION, "fingerprint": fingerprint})
+
+    def clear_pending(self, account_id: str) -> None:
+        self._pending_path(account_id).unlink(missing_ok=True)
+
+    def repair_pending(self) -> list[int]:
+        """The numbers of the accounts whose roster entry was brought in line with a slot that a killed kswap had
+        written ahead of it. Takes kswap's lock; does nothing (and takes no lock) when nothing is pending."""
+        folder = self.root / PENDING_DIR
+        if not folder.is_dir() or not any(folder.glob("*.json")):
+            return []
+        with FileLock(self.root / LOCK_NAME):
+            return [n for path in sorted(folder.glob("*.json")) if (n := self._repair_one(path)) is not None]
+
+    def _repair_one(self, path: Path) -> int | None:
+        """One pending note, under the lock: fix the roster if the slot is the one that moved ahead; always drop the note."""
+        try:
+            note = read_json(path)
+            wanted = note.get("fingerprint") if isinstance(note, dict) else None
+            roster = self.load()
+            account = next((a for a in roster.accounts.values() if a.id == path.stem), None)
+            if account is None or not isinstance(wanted, str) or account.fingerprint == wanted:
+                return None
+            rows = self._slot_rows(account)
+            if rows.fingerprint != wanted or rows.token_type is None:
+                return None
+            fixed = replace(account, fingerprint=wanted, token_type=rows.token_type)
+            self.save(replace(roster, accounts={**roster.accounts, account.number: fixed}))
+            return account.number
+        except (KswapError, OSError, ValueError):
+            return None  # nothing to repair here: the usual errors name what to do
+        finally:
+            path.unlink(missing_ok=True)
 
     # unclaimed live logins (DD-5)
 
@@ -382,6 +432,9 @@ class Store:
             path.unlink(missing_ok=True)
             pruned.append(path.stem)
         return tuple(pruned)
+
+    def unclaimed_count(self) -> int:
+        return len(self._unclaimed_entries())
 
     def list_unclaimed(self) -> list[dict[str, Any]]:
         """Metadata only (id, savedAt, fingerprint, token types, expiry, key names): no values."""

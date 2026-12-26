@@ -196,15 +196,22 @@ def commit_login(store: Store, account: Account, roster: Roster, rows: AccountRo
     """Under the lock: write the slot, then the roster; the slot is put back if the roster fails.
 
     A hard kill between the two writes of a login whose fingerprint changed leaves the slot ahead
-    of the roster (`read_slot` then names the repair); the token itself is in the slot.
+    of the roster; a note in `pending/` lets the next command bring the roster in line.
     """
     previous = previous_rows(store, existing)
+    ahead = existing is not None and existing.fingerprint != rows.fingerprint
+    if ahead:  # a kill between the two writes is made good by the next command (Store.repair_pending)
+        store.mark_pending(account.id, rows.fingerprint)
     store.write_slot(account.id, rows)
     try:
         store.save(roster)
     except BaseException:
         undo_slot(store, account, previous)
+        if ahead:
+            store.clear_pending(account.id)
         raise
+    if ahead:
+        store.clear_pending(account.id)
 
 
 def previous_rows(store: Store, existing: Account | None) -> AccountRows | None:

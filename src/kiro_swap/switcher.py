@@ -244,16 +244,20 @@ class _Decision:
             if live.auth_kv != previous.auth_kv:
                 self._keep_unsaved(live, target_rows)
             return
-        self.store.write_slot(owner.id, live)
         if live.fingerprint == owner.fingerprint:
+            self.store.write_slot(owner.id, live)
             return
         # a new `kiro-cli login` of the same account has a new client_id: the roster must follow the slot
+        self.store.mark_pending(owner.id, live.fingerprint)  # a kill in between is made good by the next command
+        self.store.write_slot(owner.id, live)
         updated = replace(self.roster, accounts={**self.roster.accounts, owner.number: replace(owner, fingerprint=live.fingerprint)})
         try:
             self.store.save(updated)
         except BaseException:
             self.store.write_slot(owner.id, previous)
+            self.store.clear_pending(owner.id)
             raise
+        self.store.clear_pending(owner.id)
         self.roster = updated
 
 

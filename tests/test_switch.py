@@ -981,6 +981,22 @@ def test_st_003_ac_1_kill_after_the_commit_before_active_is_saved_then_rotate_le
     assert w.store.load().active == 3
 
 
+def test_kill_between_the_write_back_and_the_roster_save_repairs_itself_on_the_next_command(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    relogin = relogin_rows("a")
+    kirodb.swap_account_rows(w.db, lambda cur: relogin)
+    monkeypatch.setattr(Store, "save", lambda self, roster: os._exit(9))
+    assert _kill_in_child(lambda: go(w, target="2")) == 9
+    monkeypatch.undo()
+    monkeypatch.setenv("KSWAP_HOME", str(w.root))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+
+    assert w.store.repair_pending() == [1]
+
+    assert w.store.load().accounts[1].fingerprint == relogin.fingerprint
+    assert go(w, target="2").switched is True  # no `kswap add` needed
+
+
 def test_st_003_ac_2_kill_between_the_write_back_and_the_roster_save_names_the_repair_and_add_repairs_it(tmp_path, monkeypatch):
     w = make_world(tmp_path, monkeypatch)
     relogin = relogin_rows("a")  # same account, new client_id: the roster must follow the slot
