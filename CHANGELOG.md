@@ -4,6 +4,8 @@ All notable changes to kiro-swap. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 - **Brazilian Portuguese** (`pt_BR`), with Python's `gettext` and a committed catalog: the help, tables, questions, warnings and errors. Chosen by `KSWAP_LANG`, then the new setting `ui.language` (`auto`, `en`, `pt_BR`), then `LC_ALL`/`LC_MESSAGES`/`LANG`. `--json` and exit codes do not change; with `--json` the messages stay in English. A confirmation takes `s`/`sim` in Portuguese. `tools/compile_messages.py` builds the `.mo` without `msgfmt`; tests fail on a stale `.mo`, an untranslated text, a changed placeholder or a message left out of the catalog. A terminal that cannot show accents gets `?` instead of an error; the completion descriptions keep letters of any language.
 - **Optional encryption at rest** (off by default; extra `kiro-swap[encryption]`, which brings `cryptography`): `kswap encryption enable|disable|status`. AES-256-GCM with a random data key wrapped by a scrypt-derived key; the passphrase comes from `KSWAP_PASSPHRASE` or the desktop keyring (`secret-tool`), never from argv. `credentials/`, `unclaimed/` and the backups (made as `data-<stamp>.sqlite3.enc`, built in memory, so no plain copy reaches the disk) are sealed one file at a time, each converted copy read back and compared before it replaces the original, so a failure never loses a login and either direction can be run again. kiro-cli's own database stays plain text. The experimental `kswap ide` slots, unclaimed logins and backup files are sealed the same way. A `kswap run` profile's database cannot be sealed either, so with encryption on the login is removed from it after each run (and by `enable`) and put back by the next run.
@@ -71,6 +73,7 @@ The first usable version (never tagged; published as the base of 0.2.0).
 ### Fixed
 - Several rounds of review and security fixes before the first release: one owner rule for a live login, a stale `whoami` never proves an owner, a one-statement snapshot read, strict validation of priority and threshold, bounded and regular-file-only import.
 
-[Unreleased]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/lacerdaguilherme/kiro-swap/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/lacerdaguilherme/kiro-swap/releases/tag/v0.2.0

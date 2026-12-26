@@ -19,4 +19,4 @@ def test_packaging_sdist_includes_only_the_public_files():
 def test_the_version_is_the_same_in_pyproject_and_the_package():
     from kiro_swap import __version__
 
-    assert tomllib.loads(PYPROJECT.read_text())["project"]["version"] == __version__ == "0.2.1"
+    assert tomllib.loads(PYPROJECT.read_text())["project"]["version"] == __version__ == "0.3.0"
