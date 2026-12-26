@@ -125,6 +125,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `map [CONTA [CAMINHO]]`, `unmap [CAMINHO]` | **Experimental.** Escolhe a conta que o `run` usa num diretório (sem argumento: lista) |
 | `swap A B`, `move CONTA N` | Renumera as contas |
 | `config` | `list`, `get`, `set`, `unset`, `path` para `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `backups.mode`, `backups.maxAgeDays`, `autoswitch.threshold` |
+| `encryption enable\|disable\|status` | Criptografia em repouso **opcional** dos logins salvos: [veja abaixo](#opcional-criptografia-em-repouso) (`status --json`) |
 | `export` / `import` | Leva contas entre máquinas. `import --force` guarda uma cópia de cada login sobrescrito em `unclaimed` (no máximo 5); recusa se isso apagasse cópias mais antigas, a menos que você use `--prune-unclaimed` |
 | `unclaimed` | Logins que nenhuma conta possuía quando foram substituídos (`--purge ID`) |
 | `purge` | Apaga tudo que o kswap guarda (o login do kiro-cli fica); recusa um `KSWAP_HOME` que não é seu |
@@ -133,6 +134,24 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 `CONTA` é número, alias ou e-mail. As grafias do cswap `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` e `--remove-account N` também funcionam.
 
 O kswap guarda seus dados em `~/.local/share/kiro-swap/` (mude com `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`, `profiles/` e `maps.json` (do `run`).
+
+## Opcional: criptografia em repouso
+
+Desligada por padrão. Protege os logins que o kswap guarda (`credentials/`, `unclaimed/`) de quem lê o seu disco ou os seus backups, não de um processo rodando como você que também saiba a senha.
+
+```bash
+uv tool install 'kiro-swap[encryption]'     # ou: pipx install 'kiro-swap[encryption]'
+export KSWAP_PASSPHRASE='uma senha longa'    # ou deixe o kswap guardar uma no chaveiro do desktop (veja abaixo)
+kswap encryption enable
+kswap encryption status     # ligada/desligada, de onde vem a senha, quantos arquivos estão cifrados
+kswap encryption disable    # abre todos os arquivos de novo
+```
+
+- **Cifra.** AES-256-GCM (o pacote opcional `cryptography`, importado só quando preciso); a chave é uma chave de dados aleatória protegida por uma chave derivada da sua senha com scrypt (biblioteca padrão). Os arquivos cifrados são uma linha de JSON; o formato está em [docs/formats.md](docs/formats.md) (em inglês).
+- **A senha nunca vai na linha de comando.** O kswap lê `KSWAP_PASSPHRASE` ou, se não houver, o chaveiro do desktop pelo `secret-tool` (libsecret), quando essa ferramenta existe. Se não houver nenhuma das duas ao rodar `enable`, mas houver um chaveiro, o kswap gera uma senha aleatória e a guarda no chaveiro (serviço `kiro-swap`; `secret-tool lookup service kiro-swap account default` mostra). Perdeu a senha, perdeu os logins cifrados; dá para logar de novo pelo kiro-cli.
+- **A migração é segura e reversível.** `enable` e `disable` convertem um arquivo por vez: a forma nova é escrita ao lado da antiga, relida e comparada, e só então a substitui. O `encryption.json` é escrito antes de cifrar o primeiro arquivo e removido depois de abrir o último, então uma falha no meio deixa uma mistura que todo comando ainda lê; rode o comando de novo para terminar, ou o oposto para voltar.
+- **Sem a senha** os comandos que precisam de um login param com código 1 e uma mensagem que cita `KSWAP_PASSPHRASE`; o `kswap auto` registra um tick de erro (código 1) e continua no laço. O `kswap encryption status` sai com 1 enquanto a criptografia está ligada e os dados não abrem. Sem o extra instalado, o `enable` para com o comando de instalação.
+- **Não é cifrado, de propósito:** o banco do próprio kiro-cli (`data.sqlite3`) continua em texto puro, porque o kiro-cli o abre como SQLite comum, e o `sequence.json` também (e-mails e URLs de início, sem tokens). O login vivo no banco do kiro-cli fica exatamente tão exposto quanto antes.
 
 ## Experimental: `run`, `map` e `unmap`
 
@@ -215,7 +234,7 @@ Pull requests são bem-vindos; leia antes o [CONTRIBUTING.md](CONTRIBUTING.md) (
 
 ## Segurança
 
-- Os logins salvos ficam em texto puro (arquivos 0600, diretórios 0700), como o próprio banco do kiro-cli. Ainda não há cifra.
+- Os logins salvos ficam em texto puro por padrão (arquivos 0600, diretórios 0700), como o próprio banco do kiro-cli. A [criptografia em repouso](#opcional-criptografia-em-repouso) é opcional (`kswap encryption enable`).
 - **`backups/` guarda cópias do banco inteiro do kiro-cli**, não só do login: tokens (inclusive de contas que você removeu depois) e o histórico de conversas. Ficam no mínimo as 5 últimas (`backups.keep`). Trate como credencial; `kswap purge` apaga. Duas configurações deixam o backup menor e de vida mais curta (os padrões não mudam nada): `kswap config set backups.mode accounts` copia só as linhas do login (`auth_kv` e `state`, com as mesmas definições de tabela, então dá para ler com `sqlite3`) em vez do banco inteiro, e `kswap config set backups.maxAgeDays 30` apaga os backups com mais de 30 dias quando o próximo é feito, mesmo que sobrem menos de 5 (o novo é sempre mantido; `0`, o padrão, nunca expira). Um backup só de linhas restaura o login, não o histórico.
 - O kswap nunca imprime token, refresh token nem segredo de cliente, nem com `--debug`.
 - Se o `data.sqlite3` do kiro-cli for um symlink, o kswap lê mas recusa escrever, e diz como transformá-lo em arquivo real.

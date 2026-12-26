@@ -1,0 +1,274 @@
+"""`kswap encryption enable|disable|status`: turn the optional encryption at rest on and off, and report it.
+
+Both directions are a migration of files one at a time, and a file is replaced only after its new form was
+written next to it, read back and checked to give the same bytes (a sealed file must open to the original, a
+plain file must equal what was opened). The state file `encryption.json` is written BEFORE the first file is
+sealed and removed AFTER the last one is opened, so at every instant every file is readable with what is on
+disk; a failure leaves a mix that every command still reads, never a lost login. Run the command again to
+finish, or run the opposite one to go back.
+
+Not covered, by design: kiro-cli's own database (it opens it as plain SQLite), `sequence.json` (e-mails and
+start URLs, no tokens) and the other small files of the data root.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterator, Mapping
+
+from . import crypt, keysource, vault
+from .exceptions import EncryptionError, EncryptionKeyMissing, KswapError
+from .fsutil import atomic_write_bytes, ensure_dir
+from .locking import FileLock
+from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR
+
+GROUP_CREDENTIALS, GROUP_UNCLAIMED = "credentials", "unclaimed"
+JSON_GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED)
+
+
+@dataclass(frozen=True)
+class Counts:
+    sealed: int = 0
+    plain: int = 0
+
+
+@dataclass(frozen=True)
+class Status:
+    enabled: bool
+    backend: bool  # `cryptography` can be imported
+    key_source: str | None  # "env" or "keyring"; None: no passphrase is available
+    key_ok: bool | None  # the passphrase opens the data key; None while encryption is off or there is no passphrase
+    files: Mapping[str, Counts]
+
+    @property
+    def healthy(self) -> bool:
+        """False when encryption is on and the data cannot be opened now (scripts check the exit code)."""
+        return not self.enabled or bool(self.key_ok and self.backend)
+
+
+@dataclass(frozen=True)
+class Change:
+    """What `enable` or `disable` did."""
+
+    enabled: bool  # the state after
+    changed: int  # files sealed (enable) or opened (disable)
+    already: int  # files that were in the target form before
+    key_source: str | None
+    new_key: bool  # enable made a new passphrase in the keyring (the caller tells the user where it is)
+    files: Mapping[str, Counts]
+
+
+# --- the files --------------------------------------------------------------------------------
+
+
+def _folder_files(root: Path, group: str) -> Iterator[Path]:
+    folder = root / group
+    if folder.is_dir() and not folder.is_symlink():
+        yield from sorted(p for p in folder.glob("*.json") if p.is_file() and not p.is_symlink())
+
+
+def _json_files(root: Path) -> Iterator[tuple[str, Path]]:
+    for group in (CREDENTIALS_DIR, UNCLAIMED_DIR):
+        for path in _folder_files(root, group):
+            yield group, path
+
+
+def _targets(root: Path) -> list[tuple[str, Path]]:
+    return list(_json_files(root))
+
+
+def _is_sealed(path: Path) -> bool:
+    try:
+        return crypt.is_sealed(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _counts(root: Path) -> dict[str, Counts]:
+    sealed: dict[str, int] = {group: 0 for group in JSON_GROUPS}
+    plain: dict[str, int] = {group: 0 for group in JSON_GROUPS}
+    for group, path in _targets(root):
+        (sealed if _is_sealed(path) else plain)[group] += 1
+    return {group: Counts(sealed[group], plain[group]) for group in JSON_GROUPS}
+
+
+# --- status -------------------------------------------------------------------------------------
+
+
+def _backend_present() -> bool:
+    try:
+        crypt.require_backend()
+    except EncryptionError:
+        return False
+    return True
+
+
+def status(root: Path, environ: Mapping[str, str] | None = None) -> Status:
+    """Where encryption stands. Never raises for a missing or wrong passphrase: that is what it reports."""
+    state = vault.read_state(root)
+    found = keysource.find(environ)
+    backend = _backend_present()
+    key_ok: bool | None = None
+    if state is not None and found is not None and backend:
+        try:
+            vault.unlock(state, found)
+            key_ok = True
+        except EncryptionError:
+            key_ok = False
+    return Status(state is not None, backend, None if found is None else found.source, key_ok, _counts(root))
+
+
+# --- converting one file ----------------------------------------------------------------------
+
+
+def _replace_checked(path: Path, produced: bytes, verify: Callable[[bytes], bool]) -> None:
+    """Write `produced` next to `path`, check it with `verify`, then move it over `path` (atomic)."""
+    stage = path.with_name(f".{path.name}.new")
+    try:
+        atomic_write_bytes(stage, produced)
+        if not verify(stage.read_bytes()):
+            raise EncryptionError(f"could not verify the converted copy of {path.name}; the original was kept")
+        os.replace(stage, path)
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def _seal(path: Path, cipher: crypt.Cipher) -> bool:
+    """Seal one plain file in place; False when it already was sealed."""
+    if _is_sealed(path):
+        return False
+    data = path.read_bytes()
+    sealed = cipher.seal(data).encode("ascii")
+    _replace_checked(path, sealed, lambda back: cipher.open(back.decode("ascii")) == data)
+    return True
+
+
+def _open(path: Path, cipher: crypt.Cipher) -> bool:
+    """Open one sealed file in place; False when it already was plain."""
+    if not _is_sealed(path):
+        return False
+    data = cipher.open(path.read_text(encoding="ascii"))
+    _replace_checked(path, data, lambda back: back == data)
+    return True
+
+
+def _convert_all(root: Path, convert: Callable[[Path, crypt.Cipher], bool], cipher: crypt.Cipher) -> tuple[int, int]:
+    """Apply `convert` to every target; (converted, already in the target form). A failure says how far it got."""
+    done = skipped = 0
+    for _, path in _targets(root):
+        try:
+            converted = convert(path, cipher)
+        except (OSError, EncryptionError) as exc:
+            reason = exc if isinstance(exc, EncryptionError) else (exc.strerror or type(exc).__name__)
+            raise EncryptionError(
+                f"stopped at {path.name} after {done} file(s): {reason}. No login was lost: every file is still readable. "
+                "Run the command again to finish, or `kswap encryption disable` to go back"
+            ) from None
+        done, skipped = done + converted, skipped + (not converted)
+    return done, skipped
+
+
+# --- enable and disable --------------------------------------------------------------------------
+
+
+def _choose_passphrase(environ: Mapping[str, str] | None) -> tuple[keysource.Passphrase, bool]:
+    """The passphrase to protect with: the environment, else the keyring's, else a new one kept in the keyring."""
+    found = keysource.find(environ)
+    if found is not None:
+        return found, False
+    if keysource.keyring_tool() is None:
+        raise EncryptionKeyMissing(
+            f"no passphrase to protect the logins with: set {keysource.ENV_PASSPHRASE} (and keep it: without it the logins stay "
+            "shut), or install libsecret's `secret-tool` and unlock a desktop keyring so kswap can keep a passphrase there"
+        )
+    return keysource.create_in_keyring(), True
+
+
+def _start(root: Path, environ: Mapping[str, str] | None) -> tuple[crypt.Cipher, str | None, bool]:
+    """The cipher to use, the passphrase source, and whether a new keyring passphrase was made. Writes the state if new."""
+    state = vault.read_state(root)
+    if state is not None:
+        found = keysource.find(environ)
+        if found is None:
+            raise EncryptionKeyMissing(f"encryption is already on and no passphrase is available: {vault.KEY_HINT}")
+        return vault.unlock(state, found), found.source, False
+    passphrase, new_key = _choose_passphrase(environ)
+    state, cipher = vault.new_state(passphrase.value)
+    vault.write_state(root, state)
+    try:
+        vault.unlock(vault.read_state(root), passphrase)  # the file on disk must open with what we hold
+    except KswapError:
+        vault.state_path(root).unlink(missing_ok=True)
+        raise EncryptionError("the new encryption state did not read back; nothing was changed") from None
+    return cipher, passphrase.source, new_key
+
+
+def enable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
+    """Turn encryption on (or finish an interrupted `enable`): seal every login file."""
+    crypt.require_backend()
+    ensure_dir(root)
+    with FileLock(root / LOCK_NAME):
+        cipher, source, new_key = _start(root, environ)
+        done, skipped = _convert_all(root, _seal, cipher)
+        return Change(True, done, skipped, source, new_key, _counts(root))
+
+
+def disable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
+    """Turn encryption off: open every login file, then remove the state. Needs the passphrase."""
+    state = vault.read_state(root)
+    if state is None:
+        return Change(False, 0, 0, None, False, _counts(root))
+    found = keysource.find(environ)
+    if found is None:
+        raise EncryptionKeyMissing(f"cannot turn encryption off without the passphrase: {vault.KEY_HINT}")
+    crypt.require_backend()
+    with FileLock(root / LOCK_NAME):
+        cipher = vault.unlock(state, found)
+        done, skipped = _convert_all(root, _open, cipher)
+        vault.state_path(root).unlink()
+        return Change(False, done, skipped, found.source, False, _counts(root))
+
+
+# --- text and JSON ---------------------------------------------------------------------------------
+
+
+def status_to_json(result: Status) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "enabled": result.enabled,
+        "backendInstalled": result.backend,
+        "keySource": result.key_source,
+        "keyOk": result.key_ok,
+        "files": {name: {"sealed": c.sealed, "plain": c.plain} for name, c in result.files.items()},
+    }
+
+
+def _key_line(result: Status) -> str:
+    if result.key_source is None:
+        return "none found (set KSWAP_PASSPHRASE or unlock the desktop keyring)"
+    verdict = {True: "opens the data", False: "DOES NOT open the data", None: "not checked"}[result.key_ok]
+    return f"{result.key_source}, {verdict}"
+
+
+def format_status(result: Status) -> str:
+    lines = [f"Encryption at rest: {'on' if result.enabled else 'off'}",
+             f"Backend (cryptography): {'installed' if result.backend else 'missing, install kiro-swap[encryption]'}",
+             f"Passphrase: {_key_line(result)}"]
+    lines += [f"{name}: {c.sealed} sealed, {c.plain} plain" for name, c in result.files.items()]
+    lines.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
+    return "\n".join(lines)
+
+
+def format_change(result: Change) -> str:
+    head = ("Encryption is on: " if result.enabled else "Encryption is off: ") + f"{result.changed} file(s) " + \
+           ("sealed" if result.enabled else "opened") + f", {result.already} already were"
+    notes = [head]
+    if result.new_key:
+        notes.append("A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these logins "
+                     "(you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap account default` shows it")
+    if result.enabled:
+        notes.append("Never encrypted: the kiro-cli database, sequence.json (no tokens)")
+    return "\n".join(notes)
+

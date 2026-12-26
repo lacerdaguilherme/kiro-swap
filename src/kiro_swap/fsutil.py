@@ -36,8 +36,8 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
-def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_symlink: bool = False) -> None:
-    """Write `text` to `path` via a 0600 temp file in the same directory, fsync, rename.
+def atomic_write_bytes(path: Path, data: bytes, *, mode: int = FILE_MODE, follow_symlink: bool = False) -> None:
+    """Write `data` to `path` via a 0600 temp file in the same directory, fsync, rename.
 
     A symlink at `path` is refused (ValidationError) unless `follow_symlink` is True,
     in which case the link's target is replaced and the link stays.
@@ -50,9 +50,9 @@ def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_sy
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "wb") as handle:
             os.fchmod(handle.fileno(), mode)  # before any content is written
-            handle.write(text)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
@@ -60,6 +60,11 @@ def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_sy
         tmp.unlink(missing_ok=True)
         raise
     _fsync_dir(path.parent)
+
+
+def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_symlink: bool = False) -> None:
+    """`atomic_write_bytes` of the UTF-8 text."""
+    atomic_write_bytes(path, text.encode("utf-8"), mode=mode, follow_symlink=follow_symlink)
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -83,6 +88,11 @@ def read_json(path: Path) -> Any:
         text = Path(path).read_text(encoding="utf-8")
     except UnicodeDecodeError:
         raise ValidationError(f"{path} is not valid UTF-8 text") from None
+    return loads_json(text, path)
+
+
+def loads_json(text: str, path: Path) -> Any:
+    """`json.loads(text)`; ValidationError (naming `path`) for text that is not JSON."""
     try:
         return json.loads(text)
     except ValueError as exc:

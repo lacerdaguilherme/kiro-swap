@@ -19,6 +19,9 @@ classifiers = [
     "Topic :: Utilities",
 ]
 
+[project.optional-dependencies]
+encryption = ["cryptography>=42"]
+
 [project.urls]
 Homepage = "https://github.com/lacerdaguilherme/kiro-swap"
 Repository = "https://github.com/lacerdaguilherme/kiro-swap"

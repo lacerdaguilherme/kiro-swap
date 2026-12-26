@@ -27,7 +27,7 @@ PROBE_TIMEOUT = 30
 # `kswap run` used; `ide` holds the roster, slots, unclaimed logins and backups of the Kiro IDE accounts
 # (the IDE's own login files in ~/.aws/sso/cache are never touched). `.lock` stays: another kswap may hold it.
 PURGE_TARGETS: tuple[str, ...] = (
-    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "cache", "scratch", "settings.json", "backups", "ide",
+    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "cache", "scratch", "settings.json", "backups", "ide", "encryption.json",
 )
 
 

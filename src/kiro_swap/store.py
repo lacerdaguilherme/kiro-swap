@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import vault
+from .crypt import Cipher
 from .exceptions import AmbiguousAccount, ConfigError, KswapError, StoreError, ValidationError
 from .fsutil import atomic_write_json, ensure_dir, read_json
 from .locking import FileLock
@@ -230,10 +232,11 @@ def _rows_to_json(rows: AccountRows) -> dict[str, Any]:
     return {"schemaVersion": SCHEMA_VERSION, "savedAt": _now(micro=True), "rows": rows.to_dict()}
 
 
-def _load_json(path: Path) -> Any:
-    """Parsed JSON of a kswap file; unreadable, not UTF-8 text or not JSON is StoreError (never a bare ValueError)."""
+def _load_json(path: Path, root: Path) -> Any:
+    """Parsed JSON of a kswap file (opened when sealed, `root` holds the key state); unreadable, not UTF-8 text
+    or not JSON is StoreError (never a bare ValueError); a missing or wrong passphrase is an EncryptionError."""
     try:
-        return read_json(path)
+        return vault.read_json(path, root)
     except FileNotFoundError:
         raise
     except UnicodeDecodeError:
@@ -262,7 +265,7 @@ class Store:
     def load(self) -> Roster:
         """The roster; an absent file is an empty roster, anything unreadable is StoreError."""
         try:
-            raw = _load_json(self.sequence_path)
+            raw = _load_json(self.sequence_path, self.root)
         except FileNotFoundError:
             return Roster()
         return _roster_from_json(raw)
@@ -328,7 +331,7 @@ class Store:
     def _slot_rows(self, account: Account) -> AccountRows:
         path = self._slot_path(account.id)
         try:
-            raw = _load_json(path)
+            raw = _load_json(path, self.root)
         except FileNotFoundError:
             raise StoreError(f"slot file {path.name} of account {account.number} is missing") from None
         return _rows_from_json(raw, path.name)
@@ -343,10 +346,14 @@ class Store:
             )
         return rows
 
+    def cipher(self) -> Cipher | None:
+        """The cipher that seals the logins this store keeps; None while encryption is off (`kswap encryption`)."""
+        return vault.cipher_for(self.root)
+
     def write_slot(self, account_id: str, rows: AccountRows) -> None:
         path = self._slot_path(account_id)
         ensure_dir(path.parent)
-        atomic_write_json(path, _rows_to_json(rows))
+        vault.write_json(path, _rows_to_json(rows), self.root)
 
     def delete_slot(self, account_id: str) -> None:
         self._slot_path(account_id).unlink(missing_ok=True)
@@ -406,7 +413,7 @@ class Store:
             if not (path.exists() or path.is_symlink()):
                 break
         ensure_dir(path.parent)
-        atomic_write_json(path, _rows_to_json(rows))
+        vault.write_json(path, _rows_to_json(rows), self.root)
         return UnclaimedStash(uid, self._prune_unclaimed())
 
     def stash_unclaimed(self, rows: AccountRows) -> str:
@@ -419,7 +426,7 @@ class Store:
         found = []
         for path in folder.glob("*.json") if folder.is_dir() else []:
             try:
-                raw = read_json(path)
+                raw = vault.read_json(path, self.root)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
             except (OSError, ValueError, ValidationError):
                 raw, saved = None, ""
@@ -434,7 +441,9 @@ class Store:
         return tuple(pruned)
 
     def unclaimed_count(self) -> int:
-        return len(self._unclaimed_entries())
+        """How many unclaimed logins there are: counted by file, so it works without the passphrase."""
+        folder = self.root / UNCLAIMED_DIR
+        return sum(1 for _ in folder.glob("*.json")) if folder.is_dir() else 0
 
     def list_unclaimed(self) -> list[dict[str, Any]]:
         """Metadata only (id, savedAt, fingerprint, token types, expiry, key names): no values."""

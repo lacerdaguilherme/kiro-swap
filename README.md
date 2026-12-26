@@ -125,6 +125,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
 | `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `backups.mode`, `backups.maxAgeDays`, `autoswitch.threshold` |
+| `encryption enable\|disable\|status` | **Optional** encryption at rest of the saved logins: [see below](#optional-encryption-at-rest) (`status --json`) |
 | `export` / `import` | Move accounts between machines. `import --force` keeps a copy of each overwritten login in `unclaimed` (at most 5); it refuses when that would delete older copies, unless you add `--prune-unclaimed` |
 | `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
 | `purge` | Delete everything kswap stores (the kiro-cli login stays); refuses a `KSWAP_HOME` that is not owned by you |
@@ -133,6 +134,24 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 `ACCOUNT` is a number, an alias or an e-mail. The cswap spellings `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` and `--remove-account N` also work.
 
 kswap keeps its data in `~/.local/share/kiro-swap/` (override with `KSWAP_HOME`): `sequence.json`, `credentials/`, `backups/`, `cache/`, `profiles/` and `maps.json` (for `run`).
+
+## Optional: encryption at rest
+
+Off by default. It protects the logins kswap keeps (`credentials/`, `unclaimed/`) against someone who reads your disk or your backups, not against a process running as you that also knows the passphrase.
+
+```bash
+uv tool install 'kiro-swap[encryption]'     # or: pipx install 'kiro-swap[encryption]'
+export KSWAP_PASSPHRASE='a long passphrase'  # or let kswap keep one in the desktop keyring (see below)
+kswap encryption enable
+kswap encryption status     # on/off, where the passphrase comes from, how many files are sealed
+kswap encryption disable    # opens every file again
+```
+
+- **Cipher.** AES-256-GCM (the optional `cryptography` package, imported only when needed); the key is a random data key wrapped by a key derived from your passphrase with scrypt (standard library). Sealed files are one line of JSON; the format is in [docs/formats.md](docs/formats.md).
+- **The passphrase never goes on a command line.** kswap reads `KSWAP_PASSPHRASE`, or else the desktop keyring through `secret-tool` (libsecret) when that tool exists. If there is neither when you run `enable` but a keyring is available, kswap makes a random passphrase and keeps it in the keyring (service `kiro-swap`; `secret-tool lookup service kiro-swap account default` shows it). Lose the passphrase and the sealed logins are gone; you can log in again with kiro-cli.
+- **Migration is safe and reversible.** `enable` and `disable` convert one file at a time: the new form is written next to the old one, read back and compared, and only then replaces it. `encryption.json` is written before the first file is sealed and removed after the last one is opened, so a failure in the middle leaves a mix that every command still reads; run the command again to finish, or the opposite one to go back.
+- **Without the passphrase** the commands that need a login stop with exit code 1 and a message that names `KSWAP_PASSPHRASE`; `kswap auto` reports it as an error tick (exit 1) and keeps looping. `kswap encryption status` exits 1 while encryption is on and the data cannot be opened. Without the extra installed, `enable` stops with the install command.
+- **Not encrypted, on purpose:** kiro-cli's own database (`data.sqlite3`) stays plain text, because kiro-cli opens it as plain SQLite, and so does `sequence.json` (e-mails and start URLs, no tokens). The live login in kiro-cli's database is therefore exactly as exposed as before.
 
 ## Experimental: `run`, `map` and `unmap`
 
@@ -215,7 +234,7 @@ Pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Write 
 
 ## Security
 
-- Saved logins are plain text (files 0600, directories 0700), like kiro-cli's own database. There is no encryption yet.
+- Saved logins are plain text by default (files 0600, directories 0700), like kiro-cli's own database. [Encryption at rest](#optional-encryption-at-rest) is optional (`kswap encryption enable`).
 - **`backups/` holds copies of kiro-cli's whole database**, not only the login: tokens (including those of accounts you later removed) and conversation history. It keeps at least the last 5 (`backups.keep`). Treat it like a credential; `kswap purge` deletes it. Two settings make it smaller and shorter-lived (the defaults do not change anything): `kswap config set backups.mode accounts` copies only the login rows (`auth_kv` and `state` with the same table definitions, so you can read them with `sqlite3`) instead of the whole database, and `kswap config set backups.maxAgeDays 30` deletes backups older than 30 days when the next one is made, even if that leaves fewer than 5 (the new one is always kept; `0`, the default, never expires). A rows-only backup restores the login, not the history.
 - kswap never prints a token, refresh token or client secret, not even with `--debug`.
 - If kiro-cli's `data.sqlite3` is a symlink, kswap reads it but refuses to write, and tells you how to make it a regular file.

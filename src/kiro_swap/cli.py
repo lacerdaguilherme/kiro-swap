@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import completion, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
+from . import completion, encryption, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
 from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, ide_verb, parse, validate
 from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
@@ -422,6 +422,18 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
     return maintenance.run_upgrade(dict(os.environ))
 
 
+def _cmd_encryption(args: argparse.Namespace) -> int:
+    verb, root = args.operands[0], paths.data_root()
+    if verb == "status":
+        result = encryption.status(root)
+        _json_or(args, lambda: encryption.status_to_json(result), lambda: encryption.format_status(result))
+        if not result.healthy:
+            _warn("encryption is on but the stored logins cannot be opened now; set KSWAP_PASSPHRASE or unlock the keyring")
+        return EXIT_OK if result.healthy else EXIT_ERROR
+    _out(encryption.format_change(encryption.enable(root) if verb == "enable" else encryption.disable(root)))
+    return EXIT_OK
+
+
 # --- ide (experimental) ---------------------------------------------------------------------------------------
 
 
@@ -477,7 +489,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "ide": _cmd_ide, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "ide": _cmd_ide, "run": _cmd_run, "exec": _cmd_exec, "encryption": _cmd_encryption, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }

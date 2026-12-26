@@ -180,6 +180,23 @@ One object per line (`kswap auto --json` prints a stream; `--once` prints one):
 
 `ide switch --json`: `switched`, `from` and `to` (`number`, `alias`, or `null`), `reason` (`switched`, `activated`, `already-active`, `unmanaged-account`, `only-one-account`, `no-valid-target`), `message`, `warnings`, `ideRunning`.
 
+## Encryption at rest (optional)
+
+Off until `kswap encryption enable`. Nothing below holds a passphrase or a plain token.
+
+`encryption.json` (in the kswap data root) is the state: `{"schemaVersion": 1, "created": "...", "kdf": {"name": "scrypt", "n": 32768, "r": 8, "p": 1, "salt": "<base64>"}, "wrapped": <envelope>}`. `wrapped` is the random 32-byte data key, sealed under the key derived from the passphrase. A reader refuses `n` above 131072, `r` above 8 and `p` above 4.
+
+A sealed file is one line of JSON, an envelope: `{"kswapEncrypted": 1, "nonce": "<base64, 12 bytes>", "data": "<base64: AES-256-GCM ciphertext followed by the 16-byte tag>"}`. The associated data is the text `kiro-swap file v1` for files, `kiro-swap data key v1` for the wrapped key and `kiro-swap export v1` for an export. A sealed export also carries the `kdf` object (same shape as above) so that it opens anywhere with the passphrase.
+
+`kswap encryption status --json`:
+
+```json
+{"schemaVersion": 1, "enabled": true, "backendInstalled": true, "keySource": "env", "keyOk": true,
+ "files": {"credentials": {"sealed": 2, "plain": 0}, "unclaimed": {"sealed": 1, "plain": 0}}}
+```
+
+`keySource` is `env`, `keyring` or `null` (no passphrase found); `keyOk` is whether it opens the data key (`null` while encryption is off or there is no passphrase). The exit code is `1` when encryption is on and the data cannot be opened.
+
 ## Files kswap keeps
 
 Under `~/.local/share/kiro-swap/` (or `KSWAP_HOME`), all mode `0600` in `0700` directories, written atomically. These are internal, not an interface: do not edit them while kswap runs, and do not depend on their layout.
@@ -187,9 +204,10 @@ Under `~/.local/share/kiro-swap/` (or `KSWAP_HOME`), all mode `0600` in `0700` d
 | Path | What |
 |---|---|
 | `sequence.json` | The roster: `schemaVersion`, `activeAccountNumber`, `sequence`, and `accounts` by number. |
-| `credentials/<id>.json` | One saved login per account (`schemaVersion`, `savedAt`, `rows`). |
+| `credentials/<id>.json` | One saved login per account (`schemaVersion`, `savedAt`, `rows`); a sealed envelope while encryption is on. |
 | `unclaimed/<id>.json` | Logins no account owned when they were replaced (same shape). |
 | `pending/<id>.json` | A note that a slot got a new registration before `sequence.json` knew; the next command settles it. |
+| `encryption.json` | The encryption state (see above); present only while encryption is on. |
 | `settings.json` | `{"schemaVersion": 1, "settings": {...}}`, only the keys you set. |
 | `backups/data-YYYYMMDD-HHMMSS.sqlite3` | A copy of kiro-cli's database (or, with `backups.mode accounts`, of its login rows) from before each switch. |
 | `cache/` | Credit readings and the `auto` cooldown. Disposable. |

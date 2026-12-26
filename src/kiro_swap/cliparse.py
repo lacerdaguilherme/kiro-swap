@@ -36,11 +36,12 @@ NOT_IMPLEMENTED = frozenset({
     "remote-control",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
-FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
+FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed", "encryption"})
 ROOT_EXEMPT = frozenset({"help", "upgrade", "completion"})  # also: no repair of a half-written slot, no write at all
 COMPLETION_SHELLS = ("bash", "zsh", "fish")
 COMPLETION_ACCOUNTS = "accounts"  # `kswap completion accounts`: what the completion scripts call, not a shell
 PASSTHROUGH_COMMANDS = frozenset({"run", "exec"})  # what follows `--` goes to kiro-cli
+ENCRYPTION_VERBS = ("enable", "disable", "status")
 IDE_ALIASES = {"ls": "list", "rm": "remove"}
 IDE_ARGUMENTS = {"list": (0, 0), "status": (0, 0), "add": (0, 0), "switch": (0, 1), "remove": (1, 1)}  # verb -> (fewest, most) after it
 IDE_FLAG_VERBS = {  # dest -> the `ide` verbs it applies to
@@ -122,6 +123,9 @@ commands:
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
+  encryption enable|disable|status
+                             OPTIONAL encryption at rest of the saved logins (needs kiro-swap[encryption] and a passphrase
+                             in KSWAP_PASSPHRASE or the keyring); status takes --json; off by default
   export PATH | import PATH  move accounts between machines (export '-' = stdout, needs --print-secrets;
                              export --full adds settings, credit readings and the active number;
                              import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;
@@ -238,8 +242,9 @@ def config_verb(operands: list[str]) -> str:
 RULES: tuple[Rule, ...] = (
     Rule("refresh", "--refresh", "'list'", _only("list")),
     Rule("usable_first", "--usable-first", "'list'", _only("list")),
-    Rule("json", "--json", "list, status, switch, auto, config list/get and ide list/status/switch",
-         lambda c, o: c in ("list", "status", "switch", "auto", "ide") or (c == "config" and config_verb(o) in ("list", "get"))),
+    Rule("json", "--json", "list, status, switch, auto, config list/get, encryption status and ide list/status/switch",
+         lambda c, o: c in ("list", "status", "switch", "auto", "ide") or (c == "config" and config_verb(o) in ("list", "get"))
+         or (c == "encryption" and o[:1] == ["status"])),
     Rule("strategy", "--strategy", "'switch' without an account, 'auto' and 'exec'", lambda c, o: (c == "switch" and not o) or c in ("auto", "exec")),
     Rule("once", "--once", "'auto'", _only("auto")),
     Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
@@ -272,7 +277,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "remove": (1, 1, "ACCOUNT"), "disable": (1, 1, "ACCOUNT"), "enable": (1, 1, "ACCOUNT"),
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
-    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
+    "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""), "encryption": (1, 1, "VERB"),
     "tui": (0, 0, ""), "watch": (0, 0, ""), "ide": (1, 2, "VERB"),
     "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "completion": (1, 1, "SHELL"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
@@ -327,6 +332,8 @@ def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
     if command == "ide":
         _check_ide(args)
+    if command == "encryption" and operands[0] not in ENCRYPTION_VERBS:
+        raise UsageError(f"unknown encryption command {operands[0]!r}; use {', '.join(ENCRYPTION_VERBS)}")
     if command == "completion" and operands[0] not in (*COMPLETION_SHELLS, COMPLETION_ACCOUNTS):
         raise UsageError(f"unknown shell {operands[0]!r}; use one of {', '.join(COMPLETION_SHELLS)}")
     if command == "exec" and not args.passthrough:
