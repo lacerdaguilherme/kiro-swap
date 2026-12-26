@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import paths, runs
+from . import kirocli, paths, runs
 from .exceptions import ConfigError, ValidationError
 from .locking import FileLock
 from .store import Store
@@ -167,10 +167,11 @@ def upgrade_command(env: Mapping[str, str], runner: Runner = subprocess.run) -> 
 
 def run_upgrade(env: Mapping[str, str], runner: Runner = subprocess.run) -> int:
     """Run the upgrade command and return its exit code; ConfigError when kiro-swap came from neither tool."""
+    env = {k: v for k, v in env.items() if k not in kirocli.SECRET_ENV}  # neither `tool list` nor the upgrade gets it
     command = upgrade_command(env, runner)
     if command is None:
         raise ConfigError(
             _("cannot tell how {package} was installed (it is not in `uv tool list` or `pipx list`); upgrade "
               "it the way you installed it, for example `uv tool upgrade {package}` or `pipx upgrade {package}`", package=PACKAGE)
         )
-    return runner(command, env=dict(env)).returncode
+    return runner(command, env=env).returncode

@@ -36,6 +36,9 @@ SHIM_PEEK_BYTES = 4096
 DROPPED_ENV = (
     "KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID", "KIRO_TEST_DB_PATH",
 )
+# KSWAP_PASSPHRASE opens every sealed file: no child process (kiro-cli, its agent tools and MCP servers, the
+# upgrade tool) has a use for it, so none gets it.
+SECRET_ENV = ("KSWAP_PASSPHRASE",)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+[\w.+-]*)")
@@ -95,7 +98,7 @@ def clean_env(base: Mapping[str, str], *, xdg_data_home: Path | None = None) -> 
     A relative or empty XDG_DATA_HOME is dropped: paths.py ignores it too (the XDG rule), so the
     child and kswap then look at the same database.
     """
-    env = {k: v for k, v in base.items() if k not in DROPPED_ENV}
+    env = {k: v for k, v in base.items() if k not in DROPPED_ENV and k not in SECRET_ENV}
     if not os.path.isabs(env.get("XDG_DATA_HOME", "/")):
         del env["XDG_DATA_HOME"]
     if xdg_data_home is not None:

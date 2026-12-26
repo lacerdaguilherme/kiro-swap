@@ -115,6 +115,12 @@ def test_st_003_ac_7_clean_env_drops_kiro_variables_and_sets_no_color():
     assert "KIRO_API_KEY" in base  # the input is not mutated
 
 
+def test_clean_env_never_hands_the_kswap_passphrase_to_kiro_cli():
+    base = {"PATH": "/usr/bin", "KSWAP_PASSPHRASE": "correct horse battery"}
+    assert "KSWAP_PASSPHRASE" not in clean_env(base)
+    assert base["KSWAP_PASSPHRASE"]  # the input is not mutated
+
+
 def test_st_003_ac_7_clean_env_sets_xdg_data_home_only_when_asked(tmp_path):
     assert "XDG_DATA_HOME" not in clean_env({"PATH": "/x"})
     assert clean_env({"XDG_DATA_HOME": "/old"}, xdg_data_home=tmp_path)["XDG_DATA_HOME"] == str(tmp_path)
