@@ -92,6 +92,17 @@ def find(environ: Mapping[str, str] | None = None) -> Passphrase | None:
     return Passphrase(stored, SOURCE_KEYRING) if stored else None
 
 
+MIN_PASSPHRASE_CHARS = 12
+
+
+def require_strong(passphrase: Passphrase) -> None:
+    """EncryptionError when `passphrase` is too short to seal anything new with (what already is sealed still opens)."""
+    if len(passphrase.value) < MIN_PASSPHRASE_CHARS:
+        raise EncryptionError(_("the passphrase from {source} has {length} characters; sealing needs at least {minimum} characters "
+                                "(a short one can be guessed offline from a copy of the file)",
+                                source=passphrase.source, length=len(passphrase.value), minimum=MIN_PASSPHRASE_CHARS))
+
+
 def create_in_keyring() -> Passphrase:
     """A new random passphrase kept in the keyring and read back; EncryptionError if it did not stick."""
     secret = secrets.token_urlsafe(32)

@@ -2306,3 +2306,7 @@ msgstr "este login corresponde a {label}, mas o refresh token é outro e --alias
 #: ide.py
 msgid "the login that {label} held (another refresh token) was kept in unclaimed ({id})"
 msgstr "o login que {label} guardava (outro refresh token) foi mantido em unclaimed ({id})"
+
+#: keysource.py
+msgid "the passphrase from {source} has {length} characters; sealing needs at least {minimum} characters (a short one can be guessed offline from a copy of the file)"
+msgstr "a frase-senha vinda de {source} tem {length} caracteres; para selar é preciso ter pelo menos {minimum} caracteres (uma curta pode ser adivinhada offline a partir de uma cópia do arquivo)"

@@ -112,3 +112,14 @@ def test_the_cli_round_trip(st, tmp_path, capsys):
     assert run(capsys, "export", "-").code == 2
     assert run(capsys, "list", "--encrypt").code == 2
     assert run(capsys, "import", str(out)).out.startswith("Imported: added [], updated [], skipped [1, 2]")
+
+
+def test_an_export_is_not_sealed_with_a_short_passphrase_but_one_made_with_it_still_opens(st, tmp_path, monkeypatch):
+    out = tmp_path / "short.json"
+    monkeypatch.setenv("KSWAP_PASSPHRASE", "short")
+    with pytest.raises(EncryptionError, match="12 characters"):
+        transfer.export_accounts(st, out, encrypt=True)
+    assert not out.exists()
+    out.write_text(crypt.seal_with_passphrase(json.dumps({"schemaVersion": 1, "accounts": []}).encode(), "short"))  # made by an older kswap
+    with pytest.raises(ValidationError):  # it opens (no account in it is what is refused)
+        transfer.import_accounts(Store(tmp_path / "other"), out)

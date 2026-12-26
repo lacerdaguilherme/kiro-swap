@@ -251,3 +251,15 @@ def test_disable_leaves_a_file_that_is_already_plain(crypto, tmp_path):
     plain.write_text(json.dumps({"schemaVersion": 1, "rows": {}}))
     change = encryption.disable(tmp_path)
     assert (change.changed, change.already) == (2, 1)
+
+
+def test_enable_refuses_a_short_passphrase_for_a_new_state_but_goes_on_with_an_existing_one(crypto, tmp_path, monkeypatch):
+    _world(tmp_path)
+    monkeypatch.setenv("KSWAP_PASSPHRASE", "short")
+    with pytest.raises(EncryptionError, match="12 characters"):
+        encryption.enable(tmp_path)
+    assert not (tmp_path / "encryption.json").exists() and not any(_sealed(p) for p in _files(tmp_path))
+    vault.write_state(tmp_path, vault.new_state("short")[0])  # a state that an older kswap made with a short passphrase
+    assert encryption.enable(tmp_path).changed == 3  # opening and finishing what exists keeps working
+    assert encryption.status(tmp_path).key_ok is True
+    assert encryption.disable(tmp_path).enabled is False

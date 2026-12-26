@@ -153,7 +153,7 @@ def export_accounts(
     if to_stdout and not (print_secrets or encrypt):
         raise ValidationError(_("exporting to stdout prints credentials in plain text; add --encrypt, --print-secrets or give a "
                                 "file path"))
-    passphrase = _export_passphrase() if encrypt else None
+    passphrase = _export_passphrase(sealing=True) if encrypt else None
     roster = store.load()
     if not roster.accounts:
         raise ConfigError(_("no accounts to export: none are managed yet"))
@@ -177,14 +177,17 @@ def export_accounts(
     return ExportSummary(len(chosen), str(out), None, encrypt)
 
 
-def _export_passphrase() -> str:
-    """The passphrase that seals (or opens) an export; the backend and the passphrase are checked before any work."""
+def _export_passphrase(*, sealing: bool = False) -> str:
+    """The passphrase that seals (or opens) an export; the backend and the passphrase are checked before any work.
+    A short one may open a file an older kswap sealed, but it does not seal a new one."""
     crypt.require_backend()
     found = keysource.find()
     if found is None:
         raise EncryptionKeyMissing(
             _("an encrypted export needs a passphrase: set {env_passphrase} (the same one opens the file on import)",
               env_passphrase=keysource.ENV_PASSPHRASE))
+    if sealing:
+        keysource.require_strong(found)
     return found.value
 
 

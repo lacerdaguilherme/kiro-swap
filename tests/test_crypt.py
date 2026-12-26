@@ -91,3 +91,15 @@ def test_the_cipher_does_not_show_its_key(crypto):
     assert repr(crypt.Cipher(b"k" * 32)) == "Cipher()"
     cipher = crypt.Cipher(crypt.new_key())
     assert cipher.open(cipher.seal(b"abc")) == b"abc"
+
+
+def test_the_scrypt_cost_of_a_new_seal_is_2_to_the_17_and_a_file_may_ask_for_up_to_2_to_the_20(monkeypatch):
+    monkeypatch.undo()
+    from kiro_swap import crypt as fresh
+
+    assert fresh.SCRYPT_N == 2**17 and fresh.MAX_N == 2**20
+    assert fresh.new_kdf()["n"] == 2**17
+    salt = "AAAAAAAAAAAAAAAAAAAAAA=="
+    assert fresh._check_kdf({"name": "scrypt", "n": 2**20, "r": 8, "p": 1, "salt": salt})[1] == 2**20  # read, not derived
+    with pytest.raises(EncryptionError):
+        fresh._check_kdf({"name": "scrypt", "n": 2**21, "r": 8, "p": 1, "salt": salt})

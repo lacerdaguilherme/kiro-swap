@@ -127,3 +127,13 @@ def test_a_miss_is_not_remembered_and_storing_forgets_what_was_remembered(monkey
     assert len(tool_calls(tmp_path / "ok", "secret-tool")) == 2
     keysource.keyring_lookup()
     assert len(tool_calls(tmp_path / "ok", "secret-tool")) == 3
+
+
+@pytest.mark.parametrize("secret", ["", "short", "elevenchars"])
+def test_a_passphrase_under_12_characters_is_not_strong_enough_to_seal(secret):
+    with pytest.raises(EncryptionError, match="12 characters"):
+        keysource.require_strong(keysource.Passphrase(secret, "env"))
+
+
+def test_a_passphrase_of_12_characters_or_more_is_accepted():
+    keysource.require_strong(keysource.Passphrase("twelvechars!", "env"))

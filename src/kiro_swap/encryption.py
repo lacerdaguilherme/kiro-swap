@@ -341,6 +341,7 @@ def _start(root: Path, environ: Mapping[str, str] | None) -> tuple[crypt.Cipher,
         raise EncryptionError(_("some files are already sealed but encryption.json is gone: restore encryption.json from a "
                                 "copy (a new key would shut those files for good)"))
     passphrase, new_key = _choose_passphrase(environ)
+    keysource.require_strong(passphrase)
     state, cipher = vault.new_state(passphrase.value)
     vault.write_state(root, state)
     try:
