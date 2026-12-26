@@ -395,13 +395,18 @@ def _cmd_import(args: argparse.Namespace) -> int:
     source = args.operands[0]
     text = transfer.read_stdin(sys.stdin) if source == transfer.STDOUT else None
     summary = transfer.import_accounts(_store(), None if text is not None else Path(source), force=args.force,
-                                       prune_unclaimed=args.prune_unclaimed, text=text, cache=_usage_cache())
+                                       prune_unclaimed=args.prune_unclaimed, text=text, cache=_usage_cache(),
+                                       with_settings=args.with_settings)
     if summary.kept:
         _warn(_("the login each replaced slot held is kept under `kswap unclaimed` ({items})", items=', '.join(summary.kept)))
     for gone in summary.pruned:
         _warn(_("unclaimed login {gone} was dropped to keep {unclaimed_cap}", gone=gone, unclaimed_cap=UNCLAIMED_CAP))
     _out(_("Imported: added {added}, updated {updated}, skipped {skipped}",
            added=list(summary.added), updated=list(summary.updated), skipped=list(summary.skipped)))
+    for message in summary.warnings:
+        _warn(message)
+    if summary.not_applied:
+        _warn(_("the file's settings were not applied ({keys}); `--with-settings` applies them, except backups.*", keys=", ".join(summary.not_applied)))
     if summary.settings or summary.readings:
         _out(_("From a full export: settings {settings}, credit readings adopted {readings}", settings=list(summary.settings), readings=summary.readings))
     return EXIT_OK

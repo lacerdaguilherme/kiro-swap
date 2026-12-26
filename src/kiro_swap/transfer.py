@@ -31,7 +31,7 @@ from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, Usage, normalize_alias, normalize_priority, normalize_threshold
 from .store import UNCLAIMED_CAP, Roster, Store
-from .textsafe import is_clean, is_safe_word
+from .textsafe import is_clean, is_safe_word, printable
 from .usage import UsageCache, parse_timestamp, reading_from_dict
 from .i18n import N_, _
 
@@ -61,6 +61,8 @@ class ImportSummary:
     kept: tuple[str, ...] = ()  # unclaimed ids of the replaced logins that are still on disk
     pruned: tuple[str, ...] = ()  # unclaimed ids deleted to keep UNCLAIMED_CAP (replaced logins of this import included)
     settings: tuple[str, ...] = ()  # keys of a full export that were applied here
+    not_applied: tuple[str, ...] = ()  # settings keys the file holds that were left alone (no --with-settings, or never taken from a file)
+    warnings: tuple[str, ...] = ()
     readings: int = 0  # credit readings of a full export that were adopted
 
 
@@ -282,7 +284,8 @@ def _reading(raw: Any) -> Usage:
 
 
 def _settings_of(raw: Any) -> dict[str, Any]:
-    """The `settings` of a full export: only keys this kswap knows (a newer one may have more), each value checked."""
+    """The `settings` of a full export: only keys this kswap knows (a newer one may have more), each value checked.
+    The backup keys are kept apart from the rest by `_FILE_NEVER` when they are applied."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -433,9 +436,11 @@ def _apply(store: Store, roster: Roster, items: list[_Incoming], force: bool) ->
 
 
 def import_accounts(store: Store, src: Path | None, *, force: bool = False, prune_unclaimed: bool = False,
-                    text: str | None = None, cache: UsageCache | None = None) -> ImportSummary:
+                    text: str | None = None, cache: UsageCache | None = None, with_settings: bool = False) -> ImportSummary:
     """Add the accounts of an export file (`text` is the file's text when it was read already, as `import -` does).
     The file is validated completely first; any problem raises ValidationError and nothing is written.
+    The settings of a full export are applied only with `with_settings`, and never the `backups.*` ones: a file
+    from someone else must not decide how long this machine keeps its disaster backups.
 
     Order under the lock: a copy of every login `force` is about to replace goes to unclaimed/, then
     the slot files, then the roster. A crash before the roster is saved leaves new accounts as
@@ -446,6 +451,7 @@ def import_accounts(store: Store, src: Path | None, *, force: bool = False, prun
     unless `prune_unclaimed`: the ids of the dropped ones then come back in `pruned`, those still on disk in `kept`."""
     bundle = _parse(text, _("the input")) if text is not None else _read_file(Path(src))
     items = bundle.items
+    wanted, not_applied = _settings_plan(bundle.settings, force, with_settings)  # an unreadable settings file stops here, before any write
     with FileLock(paths.lock_file()):
         before = store.load()
         roster, slots, summary = _apply(store, before, items, force)
@@ -461,20 +467,38 @@ def import_accounts(store: Store, src: Path | None, *, force: bool = False, prun
             store.save(roster)
         for slot_id in ahead:
             store.clear_pending(slot_id)
-        applied = _apply_settings(bundle.settings, force)
+        applied, warnings = _apply_settings(wanted)
     readings = _adopt_readings(items, cache)
     pruned = tuple(gone for stash in stashes for gone in stash.pruned)
     kept = tuple(stash.id for stash in stashes if stash.id not in pruned)
-    return replace(summary, kept=kept, pruned=pruned, settings=applied, readings=readings)
+    return replace(summary, kept=kept, pruned=pruned, settings=applied, readings=readings, not_applied=not_applied, warnings=warnings)
 
 
-def _apply_settings(incoming: dict[str, Any], force: bool) -> tuple[str, ...]:
-    """Settings of a full export: a key the user has not set here is taken; one that is set is kept unless `force`."""
+_FILE_NEVER = "backups."  # keys with this prefix are never taken from a file
+
+
+def _settings_plan(incoming: dict[str, Any], force: bool, with_settings: bool) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """(the settings to apply, the keys of the file that are left alone). A key the user has not set here is taken;
+    one that is set is kept unless `force`. Reads the settings file now, so a broken one is found before any write."""
+    never = [key for key in incoming if key.startswith(_FILE_NEVER)]
+    if not with_settings:
+        return {}, tuple(incoming)
     current = settings.load()
-    taken = [key for key in incoming if force or not current.is_set(key)]
-    for key in taken:
-        settings.set_value(None, key, str(incoming[key]))
-    return tuple(taken)
+    taken = {key: value for key, value in incoming.items() if key not in never and (force or not current.is_set(key))}
+    return taken, tuple(never)
+
+
+def _apply_settings(wanted: dict[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Write the planned settings; one that cannot be written is a warning (the accounts are in by now)."""
+    applied: list[str] = []
+    for key, value in wanted.items():
+        try:
+            settings.set_value(None, key, str(value))
+        except (ConfigError, OSError) as exc:
+            reason = exc.strerror or type(exc).__name__ if isinstance(exc, OSError) else str(exc)
+            return tuple(applied), (_("setting {key} was not applied: {reason}", key=key, reason=printable(reason)),)
+        applied.append(key)
+    return tuple(applied), ()
 
 
 def _adopt_readings(items: list[_Incoming], cache: UsageCache | None) -> int:

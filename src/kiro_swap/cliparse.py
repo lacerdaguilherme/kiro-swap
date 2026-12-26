@@ -159,7 +159,8 @@ _HELP_ENTRIES = (  # msgids: each is one command of the help, its left column is
        "                             export --full adds settings, credit readings and the active number;\n"
        "                             export --encrypt seals the file with KSWAP_PASSPHRASE or the keyring (import opens it);\n"
        "                             import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;\n"
-       "                             --prune-unclaimed lets the oldest copies go when they do not fit)"),
+       "                             --prune-unclaimed lets the oldest copies go when they do not fit;\n"
+       "                             --with-settings also applies the settings of a full export, except backups.*)"),
     N_("  unclaimed [--purge ID]     logins no account owned when they were replaced"),
     N_("  purge                      remove everything kswap stores (the kiro-cli login stays)"),
     N_("  upgrade (update)           upgrade kiro-swap with the tool that installed it"),
@@ -174,7 +175,7 @@ def help_commands() -> str:
 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
-    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full", "--encrypt",
+    "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full", "--encrypt", "--with-settings",
 )  # (--auto is added apart: its dest is `with_auto`, `auto` being a command)
 _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
            "--interval", "--cooldown", "--threshold")
@@ -214,6 +215,7 @@ _FLAG_HELP = {  # msgids
     "--print-secrets": N_("export: allow writing credentials to stdout"),
     "--encrypt": N_("export: seal the file with the passphrase (KSWAP_PASSPHRASE or the keyring); stdout then needs no --print-secrets"),
     "--full": N_("export: also the settings, each account's last credit reading and the active number"),
+    "--with-settings": N_("import: also apply the settings of a full export (never the backups.* ones)"),
     "--prune-unclaimed": N_("import --force: let the oldest unclaimed logins go when the copies it keeps do not fit"),
     "--unset": N_("alias, priority, threshold: clear the value"),
     "--alias": N_("add, login: alias for the account"),
@@ -303,6 +305,7 @@ RULES: tuple[Rule, ...] = (
     Rule("full", "--full", "'export'", _only("export")),
     Rule("encrypt", "--encrypt", "'export'", _only("export")),
     Rule("prune_unclaimed", "--prune-unclaimed", "'import'", _only("import")),
+    Rule("with_settings", "--with-settings", "'import'", _only("import")),
     Rule("unset", "--unset", N_("alias, priority and threshold"), _only("alias", "priority", "threshold")),
     Rule("purge_id", "--purge", "'unclaimed'", _only("unclaimed")),
     Rule("identity_provider", "--identity-provider", "'login'", _only("login")),

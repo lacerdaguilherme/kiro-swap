@@ -12,7 +12,7 @@ from helpers_data import bundle, entry, make_store, write_bundle
 from helpers_foundation import make_rows
 
 from kiro_swap import cli, settings, transfer
-from kiro_swap.exceptions import ValidationError
+from kiro_swap.exceptions import ConfigError, ValidationError
 from kiro_swap.models import Usage
 from kiro_swap.store import Store
 from kiro_swap.usage import UsageCache
@@ -91,7 +91,7 @@ def test_import_adopts_settings_the_user_has_not_set_and_newer_readings(tmp_path
     dst_cache = UsageCache(dst_root / "cache" / "usage.json")
     settings.set_value(None, "usage.cacheSeconds", "999")  # already set here: kept
 
-    summary = transfer.import_accounts(dst, out, cache=dst_cache)
+    summary = transfer.import_accounts(dst, out, cache=dst_cache, with_settings=True)
 
     assert summary.settings == ("strategy.default",) and summary.readings == 1
     assert settings.get(None, "strategy.default").value == "best"
@@ -108,9 +108,57 @@ def test_import_force_overwrites_the_settings_that_are_set_here(tmp_path):
     os.environ["KSWAP_HOME"] = str(tmp_path / "b" / "root")
     settings.set_value(None, "usage.cacheSeconds", "999")
 
-    summary = transfer.import_accounts(Store(tmp_path / "b" / "root"), out, force=True)
+    summary = transfer.import_accounts(Store(tmp_path / "b" / "root"), out, force=True, with_settings=True)
 
     assert summary.settings == ("usage.cacheSeconds",) and settings.get(None, "usage.cacheSeconds").value == 60
+
+
+def test_import_leaves_the_settings_alone_without_with_settings_and_says_what_it_did_not_apply(tmp_path):
+    src_store, src_cache = _store_with_reading(tmp_path / "a")
+    settings.set_value(None, "strategy.default", "best")
+    out = tmp_path / "full.json"
+    transfer.export_accounts(src_store, out, full=True, cache=src_cache)
+    os.environ["KSWAP_HOME"] = str(tmp_path / "b" / "root")
+
+    summary = transfer.import_accounts(Store(tmp_path / "b" / "root"), out)
+
+    assert summary.settings == () and summary.not_applied == ("strategy.default",)
+    assert not settings.get(None, "strategy.default").is_set
+
+
+def test_the_backup_settings_of_a_file_are_never_applied_not_even_with_with_settings(tmp_path):
+    st = make_store(tmp_path / "root", 1)
+    file_settings = {"backups.maxAgeDays": 1, "backups.mode": "accounts", "backups.keep": 5, "strategy.default": "best"}
+    src = write_bundle(tmp_path / "in.json", bundle(entry(5, client="client-5"), settings=file_settings))
+
+    summary = transfer.import_accounts(st, src, force=True, with_settings=True)
+
+    assert summary.settings == ("strategy.default",)
+    assert set(summary.not_applied) == {"backups.maxAgeDays", "backups.mode", "backups.keep"}
+    assert settings.backup_options()["backups_mode"] == "full" and settings.backup_options()["backups_max_age_days"] == 0
+
+
+def test_a_settings_file_that_cannot_be_read_refuses_the_import_before_anything_is_written(tmp_path):
+    st = make_store(tmp_path / "root", 1)
+    settings.config_path().parent.mkdir(parents=True, exist_ok=True)
+    settings.config_path().write_text("{broken")
+    src = write_bundle(tmp_path / "in.json", bundle(entry(5, client="client-5"), settings={"strategy.default": "best"}))
+
+    with pytest.raises(ConfigError):
+        transfer.import_accounts(st, src, with_settings=True)
+
+    assert list(st.load().accounts) == [1]  # no account was written
+
+
+def test_a_settings_file_that_cannot_be_written_is_a_warning_after_the_accounts_are_in(tmp_path, monkeypatch):
+    st = make_store(tmp_path / "root", 1)
+    src = write_bundle(tmp_path / "in.json", bundle(entry(5, client="client-5"), settings={"strategy.default": "best"}))
+    monkeypatch.setattr(settings, "set_value", lambda *a: (_ for _ in ()).throw(OSError(13, "Permission denied")))
+
+    summary = transfer.import_accounts(st, src, with_settings=True)
+
+    assert list(st.load().accounts) == [1, 2] and summary.settings == ()
+    assert len(summary.warnings) == 1 and "strategy.default" in summary.warnings[0] and "Permission denied" in summary.warnings[0]
 
 
 def test_an_older_reading_does_not_replace_a_newer_local_one(tmp_path):
@@ -247,3 +295,33 @@ def test_cli_import_dash_on_a_terminal_is_an_error(tmp_path, monkeypatch, capsys
 def test_full_flag_belongs_to_export_only(capsys):
     assert cli.main(["list", "--full"]) == 2
     assert "--full only applies to 'export'" in capsys.readouterr().err
+
+
+def test_the_command_says_which_settings_it_left_alone_and_with_settings_applies_them(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("KSWAP_ALLOW_ROOT", "1")
+    src_store, src_cache = _store_with_reading(tmp_path / "a")
+    settings.set_value(None, "strategy.default", "best")
+    out = tmp_path / "full.json"
+    transfer.export_accounts(src_store, out, full=True, cache=src_cache)
+    monkeypatch.setenv("KSWAP_HOME", str(tmp_path / "b" / "root"))
+
+    assert cli.main(["import", str(out)]) == 0
+    err = capsys.readouterr().err
+    assert "not applied" in err and "strategy.default" in err and "--with-settings" in err
+    assert not settings.get(None, "strategy.default").is_set
+
+    assert cli.main(["import", str(out), "--force", "--with-settings"]) == 0
+    assert settings.get(None, "strategy.default").value == "best"
+    assert cli.main(["list", "--with-settings"]) == 2
+    assert "--with-settings only applies" in capsys.readouterr().err
+
+
+def test_a_setting_that_cannot_be_written_is_a_warning_on_the_command_line(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("KSWAP_ALLOW_ROOT", "1")
+    monkeypatch.setenv("KSWAP_HOME", str(tmp_path / "b" / "root"))
+    src = write_bundle(tmp_path / "in.json", bundle(entry(5, client="client-5"), settings={"strategy.default": "best"}))
+    monkeypatch.setattr(settings, "set_value", lambda *a: (_ for _ in ()).throw(ConfigError("read-only")))
+
+    assert cli.main(["import", str(src), "--with-settings"]) == 0
+
+    assert "strategy.default was not applied" in capsys.readouterr().err

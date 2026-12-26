@@ -471,13 +471,15 @@ msgid ""
 "                             export --full adds settings, credit readings and the active number;\n"
 "                             export --encrypt seals the file with KSWAP_PASSPHRASE or the keyring (import opens it);\n"
 "                             import '-' reads stdin; --force overwrites, keeping a copy in unclaimed;\n"
-"                             --prune-unclaimed lets the oldest copies go when they do not fit)"
+"                             --prune-unclaimed lets the oldest copies go when they do not fit;\n"
+"                             --with-settings also applies the settings of a full export, except backups.*)"
 msgstr ""
 "  export PATH | import PATH  leva contas de uma máquina para outra (export '-' = stdout, exige --print-secrets;\n"
 "                             export --full inclui configurações, leituras de crédito e o número ativo;\n"
 "                             export --encrypt cifra o arquivo com KSWAP_PASSPHRASE ou o chaveiro (o import o abre);\n"
 "                             import '-' lê o stdin; --force sobrescreve e guarda uma cópia em unclaimed;\n"
-"                             --prune-unclaimed deixa as cópias mais antigas saírem quando não cabem)"
+"                             --prune-unclaimed deixa as cópias mais antigas saírem quando não cabem;\n"
+"                             --with-settings aplica também as configurações de uma exportação completa, menos as backups.*)"
 
 #: cliparse.py
 msgid "  unclaimed [--purge ID]     logins no account owned when they were replaced"
@@ -2284,3 +2286,15 @@ msgstr "alguns arquivos já estão selados, mas o encryption.json sumiu: restaur
 #: retry.py
 msgid "the standard input is larger than {limit} bytes; the command got only the first {limit} bytes"
 msgstr "a entrada padrão é maior que {limit} bytes; o comando recebeu só os primeiros {limit} bytes"
+
+#: cli.py
+msgid "the file's settings were not applied ({keys}); `--with-settings` applies them, except backups.*"
+msgstr "as configurações do arquivo não foram aplicadas ({keys}); `--with-settings` as aplica, menos as backups.*"
+
+#: cliparse.py
+msgid "import: also apply the settings of a full export (never the backups.* ones)"
+msgstr "import: aplica também as configurações de uma exportação completa (nunca as backups.*)"
+
+#: transfer.py
+msgid "setting {key} was not applied: {reason}"
+msgstr "a configuração {key} não foi aplicada: {reason}"
