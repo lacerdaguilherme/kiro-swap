@@ -1,0 +1,10 @@
+# Brazilian Portuguese messages of kiro-swap (msgids are the English texts in the source).
+# Compile with: python tools/compile_messages.py
+# Placeholders such as {name} must stay as they are: only the text around them is translated.
+msgid ""
+msgstr ""
+"Project-Id-Version: kiro-swap\n"
+"Language: pt_BR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"

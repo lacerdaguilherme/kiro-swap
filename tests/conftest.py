@@ -7,7 +7,7 @@ import importlib.util
 import pytest
 from helpers_crypto import install_fake_aesgcm
 
-from kiro_swap import crypt, keysource
+from kiro_swap import crypt, i18n, keysource
 
 PASSPHRASE = "correct horse battery staple (fake)"
 
@@ -30,3 +30,14 @@ def _no_ambient_passphrase(monkeypatch):
     """No test sees the developer's own KSWAP_PASSPHRASE or keyring."""
     monkeypatch.delenv(keysource.ENV_PASSPHRASE, raising=False)
     monkeypatch.setattr(keysource, "keyring_tool", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _english_unless_a_test_asks(monkeypatch):
+    """The messages the tests read are the English msgids, whatever language the developer's shell speaks."""
+    monkeypatch.setenv(i18n.ENV_LANG, "en")
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    i18n.use(i18n.ENGLISH)
+    yield
+    i18n.use(i18n.ENGLISH)
