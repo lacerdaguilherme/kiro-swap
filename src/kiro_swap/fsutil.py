@@ -3,6 +3,7 @@ and no writing through a symlink (NFR-S1)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -68,10 +69,17 @@ def atomic_write_text(path: Path, text: str, *, mode: int = FILE_MODE, follow_sy
     atomic_write_bytes(path, text.encode("utf-8"), mode=mode, follow_symlink=follow_symlink)
 
 
+_NO_DIRECTORY_FSYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)  # some FUSE, 9p and network file systems
+
+
 def _fsync_dir(directory: Path) -> None:
+    """Make the rename durable. A file system that cannot fsync a directory has fsynced the file already: not an error."""
     fd = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(fd)
+    except OSError as exc:
+        if exc.errno not in _NO_DIRECTORY_FSYNC:
+            raise
     finally:
         os.close(fd)
 

@@ -2264,3 +2264,7 @@ msgstr "shell desconhecido {shell!r}; use um destes: {shells}"
 #: cliparse.py
 msgid "{flag} only applies to ide {verbs}"
 msgstr "{flag} só vale para ide {verbs}"
+
+#: paths.py
+msgid "cannot find your home folder; set HOME (or KSWAP_HOME and XDG_DATA_HOME)"
+msgstr "não foi possível achar a sua pasta pessoal; defina HOME (ou KSWAP_HOME e XDG_DATA_HOME)"

@@ -10,6 +10,17 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .exceptions import ConfigError
+from .i18n import _
+
+
+def home() -> Path:
+    """The home folder; a clear error where there is none (no HOME and no passwd entry, as under `docker run --user 1234`)."""
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError):
+        raise ConfigError(_("cannot find your home folder; set HOME (or KSWAP_HOME and XDG_DATA_HOME)")) from None
+
 
 def _xdg_data_home() -> Path:
     """$XDG_DATA_HOME when set to an absolute path (the XDG spec), else ~/.local/share.
@@ -19,7 +30,7 @@ def _xdg_data_home() -> Path:
     raw = os.environ.get("XDG_DATA_HOME", "")
     if raw and os.path.isabs(raw):
         return Path(raw)
-    return Path.home() / ".local" / "share"
+    return home() / ".local" / "share"
 
 
 def data_root() -> Path:
@@ -82,4 +93,4 @@ def ide_root() -> Path:
 
 def ide_cache_dir() -> Path:
     """Where the Kiro IDE keeps its login: the AWS SSO cache folder, which other AWS tools share."""
-    return Path.home() / ".aws" / "sso" / "cache"
+    return home() / ".aws" / "sso" / "cache"
