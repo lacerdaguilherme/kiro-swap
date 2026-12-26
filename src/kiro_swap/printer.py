@@ -41,15 +41,15 @@ def _number(value: float | None) -> str:
     return _EMPTY if value is None else f"{value:g}"
 
 
-def _credits(usage: Usage) -> str:
+def credits_text(usage: Usage) -> str:
     return _EMPTY if usage.used is None else f"{_number(usage.used)} / {_number(usage.limit)}"
 
 
-def _percent(usage: Usage) -> str:
+def percent_text(usage: Usage) -> str:
     return _EMPTY if usage.percent is None else f"{usage.percent:.0f}%"
 
 
-def _notes(view: AccountView, now: datetime) -> str:
+def notes_text(view: AccountView, now: datetime) -> str:
     usage, notes = view.usage, []
     if view.account.disabled:
         notes.append("disabled")
@@ -68,15 +68,15 @@ def _notes(view: AccountView, now: datetime) -> str:
     return ", ".join(notes)
 
 
-def _label(view: AccountView) -> str:
+def account_label(view: AccountView) -> str:
     acct = view.account
     return printable(f"{acct.email} ({acct.alias})" if acct.alias else acct.email)
 
 
 def _row(view: AccountView, now: datetime) -> list[str]:
     usage = view.usage
-    return ["*" if view.active else "", str(view.account.number), _label(view), printable(usage.plan or _EMPTY),
-            _credits(usage), _percent(usage), printable(usage.resets_on or _EMPTY), _notes(view, now)]
+    return ["*" if view.active else "", str(view.account.number), account_label(view), printable(usage.plan or _EMPTY),
+            credits_text(usage), percent_text(usage), printable(usage.resets_on or _EMPTY), notes_text(view, now)]
 
 
 def _paint(line: str, view: AccountView) -> str:
@@ -117,7 +117,7 @@ def format_list(result: ListResult, *, color: bool = False, now: datetime | None
 def _status_account(result: StatusResult, now: datetime) -> list[str]:
     view = result.active
     acct, usage = view.account, view.usage
-    lines = [f"Active: {acct.number} {_label(view)}" + (" (disabled)" if acct.disabled else "")]
+    lines = [f"Active: {acct.number} {account_label(view)}" + (" (disabled)" if acct.disabled else "")]
     if view.slot_problem:
         lines.append(_slot_warning(view))
     if view.unverified:
@@ -125,9 +125,9 @@ def _status_account(result: StatusResult, now: datetime) -> list[str]:
     if result.plan:
         lines.append(f"Plan: {printable(result.plan)}")
     if usage.used is not None:
-        lines.append(f"Credits: {_credits(usage)} ({_percent(usage)}), resets {printable(usage.resets_on or _EMPTY)}")
+        lines.append(f"Credits: {credits_text(usage)} ({percent_text(usage)}), resets {printable(usage.resets_on or _EMPTY)}")
     else:
-        lines.append(f"Credits: {_notes(view, now)}")
+        lines.append(f"Credits: {notes_text(view, now)}")
     return lines
 
 
