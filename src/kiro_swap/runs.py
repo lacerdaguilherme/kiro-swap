@@ -364,8 +364,14 @@ def remove_profile(account: Account) -> None:
         if not isinstance(exc, FileNotFoundError):  # already gone is what we want
             failures.append(printable(getattr(exc, "strerror", None) or type(exc).__name__))
 
+    def note_old(func: Callable, path: str, exc_info: tuple) -> None:  # Python < 3.12 passes (type, value, traceback)
+        note(func, path, exc_info[1])
+
     if not profile.is_symlink():
-        shutil.rmtree(profile, onexc=note)
+        try:
+            shutil.rmtree(profile, onexc=note)
+        except TypeError:  # `onexc` is new in Python 3.12; 3.10 and 3.11 only know `onerror`
+            shutil.rmtree(profile, onerror=note_old)
     _lock_path(account).unlink(missing_ok=True)
     if failures:
         raise StoreError(f"could not delete the profile of {_label(account)} ({failures[0]}); delete {profile} by hand")

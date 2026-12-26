@@ -17,7 +17,7 @@ from helpers_run import child_calls, configure, make_run_kiro
 from helpers_switch import make_world
 
 from kiro_swap import accounts, kirodb, paths, runs, switcher
-from kiro_swap.exceptions import AccountBusy, KiroCliError, KswapError
+from kiro_swap.exceptions import AccountBusy, KiroCliError, KswapError, StoreError
 
 LATER = "2031-06-01T00:00:00.000000000Z"
 EARLIER = "2029-01-01T00:00:00.000000000Z"
@@ -463,3 +463,32 @@ def test_inherit_terminal_in_a_worker_thread_leaves_the_signals_alone():
 def test_a_program_that_cannot_be_started_is_a_kiro_cli_error(tmp_path):
     with pytest.raises(KiroCliError, match="cannot run kiro-cli"):
         runs.inherit_terminal([str(tmp_path / "missing")], os.environ)
+
+
+def _before_python_3_12(monkeypatch, failure=None):
+    """`shutil.rmtree` as 3.10 and 3.11 have it: `onerror=` only (it then reports `failure`, if any)."""
+    real = runs.shutil.rmtree
+
+    def old_rmtree(path, ignore_errors=False, onerror=None):
+        if failure is not None:
+            onerror(os.unlink, str(path), (type(failure), failure, None))
+            return None
+        return real(path, ignore_errors, onerror)
+
+    monkeypatch.setattr(runs.shutil, "rmtree", old_rmtree)
+
+
+def test_remove_profile_works_without_the_onexc_argument_of_python_3_12(world, monkeypatch):
+    go(world, 2, "chat")
+    account = world.store.load().accounts[2]
+    _before_python_3_12(monkeypatch)
+    runs.remove_profile(account)
+    assert not runs.profile_dir(account).exists()
+
+
+def test_remove_profile_reports_a_failure_the_python_3_10_way_too(world, monkeypatch):
+    go(world, 2, "chat")
+    account = world.store.load().accounts[2]
+    _before_python_3_12(monkeypatch, PermissionError(13, "Permission denied"))
+    with pytest.raises(StoreError, match="Permission denied"):
+        runs.remove_profile(account)
