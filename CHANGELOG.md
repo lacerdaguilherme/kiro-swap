@@ -17,11 +17,14 @@ All notable changes to kiro-swap. The format follows [Keep a Changelog](https://
 - `kswap export --encrypt`: the export sealed under the passphrase (stdout needs no `--print-secrets`); `import` detects a sealed file and opens it.
 
 ### Changed
+- Python 3.10 and newer (it was 3.12): the suite runs on 3.10, 3.11, 3.12, 3.13 and 3.14 in CI. On 3.10 a sealed backup is first built in its private 0600 file (`Connection.serialize` needs 3.11), then replaced by the sealed copy.
 - `import --force` refuses, instead of silently deleting older `unclaimed` copies, when the copies it keeps would not fit in the cap of 5; add `--prune-unclaimed` to let the oldest go.
 - `purge` refuses a `KSWAP_HOME` that is not owned by the current user.
 - The command line grammar moved to its own module (`cliparse`); behavior is the same.
 
 ### Fixed
+- Removing an account and reading a credit cache no longer fail on Python 3.10 and 3.11 (`shutil.rmtree(onexc=)` and a `Z` or nanoseconds in a timestamp need 3.12).
+- The help stays plain text on Python 3.14, which colors argparse output on a terminal.
 - A kiro-cli that times out is killed with its whole process group, not only the direct child (the v3 runtime may be a grandchild).
 - The credit cache is written under a lock, so two kswap processes no longer lose one another's reading.
 - A kswap killed between writing a slot and saving `sequence.json` (a login whose registration changed: `add`, `login`, `switch` write-back, `import --force`) now repairs itself on the next command instead of failing until `kswap add` is run.

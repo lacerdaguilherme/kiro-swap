@@ -11,7 +11,7 @@ uv run --python 3.12 --with pytest --with pytest-cov pytest --cov=src/kiro_swap 
 uv run --python 3.12 kswap --help                                                                         # run from source
 ```
 
-Python 3.12 or newer, **standard library only** at runtime (no dependencies). The build tool is hatchling.
+Python 3.10 or newer, **standard library only** at runtime (no dependencies). The build tool is hatchling.
 
 ## Never touch a real login
 
@@ -26,7 +26,7 @@ Do not run the real `kiro-cli` from a test, and do not put a real token, e-mail 
 ## Rules
 
 - **Test first.** Write a test that fails, then the code that makes it pass. A bug fix gets a test that fails before the fix, in its own `fix:` commit.
-- **Keep the suite green and coverage at 95% or more** (CI enforces it on Python 3.12 and 3.13).
+- **Keep the suite green and coverage at 95% or more** (CI enforces it on Python 3.10 to 3.14).
 - **Simple and small.** The simplest thing that works; files under 800 lines; short functions. No new runtime dependency.
 - **Linux, x86_64 and arm64, glibc or musl.** Nothing may depend on an architecture or on a tool that a minimal distribution lacks, unless its absence is handled.
 - **Secrets stay out of output.** A token, refresh token or client secret is never printed, logged, put in `argv` or in an exception message. `AccountRows` prints key names only; keep it that way.

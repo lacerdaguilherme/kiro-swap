@@ -16,7 +16,7 @@ kiro-cli keeps its login in a SQLite file (`~/.local/share/kiro-cli/data.sqlite3
 
 ## Requirements
 
-- Linux, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) (or pipx).
+- Linux (x86_64 or arm64; glibc or musl), Python 3.10 or newer, and [uv](https://docs.astral.sh/uv/) (or pipx). The package is pure Python and has no dependencies, so one wheel serves every architecture.
 - kiro-cli installed and on your `PATH`. Tested with real accounts on 3.13.0; for 3.14.0 the database keys it uses were compared with a list of the ones observed there (`kirocli:odic:token`, `kirocli:odic:device-registration`, `auth.idc.*`, `api.codewhisperer.profile`; `telemetry-*` and `v3Launch.existingUser` are never touched), but a whole login and switch on 3.14.0 was not run. kswap compares no version number.
 - See [Platforms](#platforms) for macOS and Windows.
 
@@ -210,7 +210,7 @@ What was **not** proven: a switch in a real IDE (whether it picks up the new fil
 
 | Platform | Status |
 |---|---|
-| **Linux** | Supported. Developed and tested on Ubuntu with Python 3.12 and kiro-cli 3.13.0. |
+| **Linux** | Supported. Developed on Ubuntu with Python 3.12 and kiro-cli 3.13.0; the test suite also runs on Python 3.10, 3.11, 3.13 and 3.14. |
 | **macOS** | **Not tested.** kswap assumes kiro-cli keeps its data in `~/.local/share/kiro-cli`; whether that holds on macOS was not checked. It also reads `/proc` to find a running kiro-cli, and macOS has none, so that warning would not work. |
 | **Windows** | **Does not run.** The code imports `fcntl` and uses `os.geteuid`, `signal.SIGHUP`, `O_NOFOLLOW` and `/proc`, which are Unix-only. A port is on the [to-do list](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do). |
 | **WSL** | Runs as Linux, but only sees a kiro-cli installed **inside** WSL, not one installed on Windows. Not tested. |
