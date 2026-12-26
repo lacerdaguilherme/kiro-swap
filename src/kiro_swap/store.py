@@ -20,7 +20,7 @@ from typing import Any, Mapping
 
 from . import vault
 from .crypt import Cipher
-from .exceptions import AmbiguousAccount, ConfigError, KswapError, StoreError, ValidationError
+from .exceptions import AmbiguousAccount, ConfigError, EncryptionError, KswapError, StoreError, ValidationError
 from .fsutil import atomic_write_json, ensure_dir, read_json
 from .locking import FileLock
 from .models import (
@@ -388,24 +388,44 @@ class Store:
             return [n for path in sorted(folder.glob("*.json")) if (n := self._repair_one(path)) is not None]
 
     def _repair_one(self, path: Path) -> int | None:
-        """One pending note, under the lock: fix the roster if the slot is the one that moved ahead; always drop the note."""
+        """One pending note, under the lock: fix the roster if the slot is the one that moved ahead.
+
+        The note is dropped only when the case is settled: it is junk, its account is gone or already current,
+        or the slot never moved. When this run could not tell (no passphrase for a sealed slot, an I/O error, a
+        roster that does not load) the note stays for the next command."""
         try:
             note = read_json(path)
-            wanted = note.get("fingerprint") if isinstance(note, dict) else None
+        except ValidationError:
+            return self._drop_note(path)  # not JSON: junk
+        except OSError:
+            return None
+        wanted = note.get("fingerprint") if isinstance(note, dict) else None
+        try:
             roster = self.load()
-            account = next((a for a in roster.accounts.values() if a.id == path.stem), None)
-            if account is None or not isinstance(wanted, str) or account.fingerprint == wanted:
-                return None
+        except (KswapError, OSError):
+            return None
+        account = next((a for a in roster.accounts.values() if a.id == path.stem), None)
+        if account is None or not isinstance(wanted, str) or account.fingerprint == wanted:
+            return self._drop_note(path)
+        try:
             rows = self._slot_rows(account)
-            if rows.fingerprint != wanted or rows.token_type is None:
-                return None
-            fixed = replace(account, fingerprint=wanted, token_type=rows.token_type)
-            self.save(replace(roster, accounts={**roster.accounts, account.number: fixed}))
-            return account.number
-        except (KswapError, OSError, ValueError):
-            return None  # nothing to repair here: the usual errors name what to do
-        finally:
-            path.unlink(missing_ok=True)
+        except (EncryptionError, OSError):
+            return None
+        except (KswapError, ValueError):
+            return self._drop_note(path)  # the slot is missing or damaged: retrying will not change that
+        if rows.fingerprint != wanted or rows.token_type is None:
+            return self._drop_note(path)  # the slot never moved
+        try:
+            self.save(replace(roster, accounts={**roster.accounts, account.number: replace(account, fingerprint=wanted, token_type=rows.token_type)}))
+        except (KswapError, OSError):
+            return None
+        path.unlink(missing_ok=True)
+        return account.number
+
+    @staticmethod
+    def _drop_note(path: Path) -> None:
+        path.unlink(missing_ok=True)
+        return None
 
     # unclaimed live logins (DD-5)
 

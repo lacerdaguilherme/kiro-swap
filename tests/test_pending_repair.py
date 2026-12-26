@@ -86,6 +86,45 @@ def test_an_unreadable_note_or_slot_is_dropped_without_failing(tmp_path):
     assert not list((store.root / "pending").glob("*.json"))
 
 
+def test_a_note_stays_while_the_slot_cannot_be_read_and_is_used_once_it_can(tmp_path, monkeypatch):
+    from kiro_swap.exceptions import EncryptionKeyMissing
+
+    store = make_store(tmp_path / "root", 2)
+    _, rows = _ahead(store)
+    real = Store._slot_rows
+    monkeypatch.setattr(Store, "_slot_rows", lambda self, account: (_ for _ in ()).throw(EncryptionKeyMissing("no passphrase")))
+    assert store.repair_pending() == []  # no passphrase: nothing could be checked
+    assert len(list((store.root / "pending").glob("*.json"))) == 1
+    monkeypatch.setattr(Store, "_slot_rows", lambda self, account: (_ for _ in ()).throw(OSError("transient")))
+    assert store.repair_pending() == []
+    assert len(list((store.root / "pending").glob("*.json"))) == 1
+    monkeypatch.setattr(Store, "_slot_rows", real)
+    assert store.repair_pending() == [1]
+    assert _fingerprint_of(store, 1) == rows.fingerprint and not list((store.root / "pending").glob("*.json"))
+
+
+def test_a_note_stays_when_the_repair_cannot_be_saved(tmp_path, monkeypatch):
+    store = make_store(tmp_path / "root", 1)
+    _, rows = _ahead(store)
+    monkeypatch.setattr(Store, "save", lambda self, roster: (_ for _ in ()).throw(OSError("disk full")))
+    assert store.repair_pending() == []
+    assert len(list((store.root / "pending").glob("*.json"))) == 1
+    monkeypatch.undo()
+    monkeypatch.setenv("KSWAP_HOME", str(tmp_path / "root"))
+    assert store.repair_pending() == [1] and _fingerprint_of(store, 1) == rows.fingerprint
+
+
+def test_a_note_stays_while_the_roster_cannot_be_read(tmp_path):
+    store = make_store(tmp_path / "root", 1)
+    _ahead(store)
+    good = (store.root / "sequence.json").read_text()
+    (store.root / "sequence.json").write_text("{broken")
+    assert store.repair_pending() == []
+    assert len(list((store.root / "pending").glob("*.json"))) == 1
+    (store.root / "sequence.json").write_text(good)
+    assert store.repair_pending() == [1]
+
+
 def test_a_slot_with_another_fingerprint_than_the_note_is_not_taken_for_the_account(tmp_path):
     store = make_store(tmp_path / "root", 1)
     account = store.load().accounts[1]
