@@ -430,3 +430,13 @@ def test_the_backup_settings_reach_the_switch_of_auto(world, tmp_path):
         assert {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"auth_kv", "state"}
     finally:
         conn.close()
+
+
+def test_a_message_that_starts_with_the_account_keeps_the_case_of_its_e_mail(world, tmp_path, monkeypatch):
+    """The first letter is made a capital; the rest of "account 1 (User@Example.com)" is not lowercased."""
+    monkeypatch.setattr(autoswitch, "_label", lambda account: f"account {account.number} (User@Example.com)")
+    set_live_usage(world, 9000)
+
+    out = tick(world, tmp_path)
+
+    assert out.message.startswith("Account 1 (User@Example.com): 90% used")

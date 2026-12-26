@@ -134,6 +134,11 @@ def _ref(account: Account | None) -> dict[str, Any] | None:
     return None if account is None else {"number": account.number, "email": account.email}
 
 
+def _capital(text: str) -> str:
+    """`text` with a capital first letter and nothing else changed (`str.capitalize` lowercases the e-mail too)."""
+    return text[:1].upper() + text[1:]
+
+
 def _label(account: Account) -> str:
     return printable(_("account {number} ({email})", number=account.number, email=account.email))
 
@@ -263,7 +268,7 @@ def _tick(ctx: Context, opts: Options) -> Outcome:
     exhausted = usages[active.number].exhausted is True
     if not exhausted and percent < limit:
         return _outcome(ctx, opts, ACTION_NONE, REASON_BELOW,
-                        _("{label}: {percent:g}% used, limit {limit:g}%; nothing to do", label=_label(active).capitalize(), percent=percent, limit=limit), **fields)
+                        _("{label}: {percent:g}% used, limit {limit:g}%; nothing to do", label=_capital(_label(active)), percent=percent, limit=limit), **fields)
     return _leave(ctx, opts, roster, active, usages, now, exhausted, fields)
 
 
@@ -273,18 +278,18 @@ def _leave(ctx: Context, opts: Options, roster: Roster, active: Account, usages:
     wait = 0.0 if exhausted else _cooldown_left(ctx, opts, now)  # kiro-cli refuses an exhausted account: no waiting
     if wait > 0:
         return _outcome(ctx, opts, ACTION_BLOCKED, REASON_COOLDOWN,
-                        _("{label} is over its limit but the last switch was less than {cooldown:g}s ago; {wait:.0f}s to go", label=_label(active).capitalize(), cooldown=opts.cooldown, wait=wait), **fields)
+                        _("{label} is over its limit but the last switch was less than {cooldown:g}s ago; {wait:.0f}s to go", label=_capital(_label(active)), cooldown=opts.cooldown, wait=wait), **fields)
     busy, pid = runs.holder(active)
     if busy:  # a `kswap run` on the live login (live mode) would find it replaced under it
         who = _(" (PID {pid})", pid=pid) if pid else ""
         return _outcome(ctx, opts, ACTION_BLOCKED, REASON_BUSY,
                         _("{label} is over its limit but has a `kswap run` in progress{who}; nothing was changed",
-                          label=_label(active).capitalize(), who=who), **fields)
+                          label=_capital(_label(active)), who=who), **fields)
     choice = _choose(ctx, opts, roster, active, usages, now)
     if choice.account is None:
         return _outcome(ctx, opts, ACTION_BLOCKED, choice.reason,
                         _("{label} is over its limit but there is no account to go to ({reason})",
-                          label=_label(active).capitalize(), reason=choice.reason), **fields)
+                          label=_capital(_label(active)), reason=choice.reason), **fields)
     if opts.dry_run:
         return _outcome(ctx, opts, ACTION_WOULD_SWITCH, reason,
                         _("Would switch from {old} to {new} ({used:g}% used, limit {limit:g}%) [dry run]",
