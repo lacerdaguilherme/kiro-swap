@@ -125,10 +125,8 @@ DRAIN_SECONDS = 2.0  # after the kill: how long to wait for the pipes to close
 
 def _kill_group(proc: subprocess.Popen) -> None:
     """SIGKILL the child's whole process group: the v3 runtime may be a grandchild that would outlive it."""
-    try:
+    with contextlib.suppress(OSError):  # the group is already gone
         os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:  # already gone
-        proc.kill()
 
 
 def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float):
