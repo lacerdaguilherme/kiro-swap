@@ -17,7 +17,7 @@ O kiro-cli guarda o login em um arquivo SQLite (`~/.local/share/kiro-cli/data.sq
 ## Requisitos
 
 - Linux, Python 3.12 ou mais novo e [uv](https://docs.astral.sh/uv/) (ou pipx).
-- kiro-cli instalado e no `PATH` (testado com a 3.13.0).
+- kiro-cli instalado e no `PATH`. Testado com contas reais na 3.13.0; para a 3.14.0 as chaves do banco que o kswap usa foram comparadas com a lista das observadas lá (`kirocli:odic:token`, `kirocli:odic:device-registration`, `auth.idc.*`, `api.codewhisperer.profile`; `telemetry-*` e `v3Launch.existingUser` nunca são tocadas), mas um login e uma troca completos na 3.14.0 não foram rodados. O kswap não compara número de versão.
 - Veja [Plataformas](#plataformas) para macOS e Windows.
 
 ## Instalação

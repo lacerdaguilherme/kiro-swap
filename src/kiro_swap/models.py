@@ -1,6 +1,6 @@
 """Data shared by every module: account rows, accounts, usage, and field rules.
 
-The key names and shapes were observed on kiro-cli 3.13.0. Values are never interpreted here except the two documented
+The key names and shapes were observed on kiro-cli 3.13.0 and, for the keys, 3.14.0 (nothing here depends on a version). Values are never interpreted here except the two documented
 below (the OIDC client_id for the fingerprint, and the token's expires_at).
 """
 
