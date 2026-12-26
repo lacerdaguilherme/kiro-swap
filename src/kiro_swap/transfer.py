@@ -116,9 +116,12 @@ def _full_extras(roster: Roster) -> dict[str, Any]:
     return {"full": True, "activeAccountNumber": roster.active, "settings": dict(settings.load().values)}
 
 
+_USAGE_CAMEL = {"resets_on": "resetsOn", "fetched_at": "fetchedAt"}  # the other fields are one word
+
+
 def _usage_of(acct: Account, cache: UsageCache | None) -> dict[str, Any] | None:
     reading = cache.get(acct.fingerprint) if cache is not None and acct.fingerprint else None
-    return None if reading is None else asdict(reading)
+    return None if reading is None else {_USAGE_CAMEL.get(k, k): v for k, v in asdict(reading).items()}
 
 
 def export_accounts(
@@ -240,7 +243,8 @@ def _incoming(entry: Any) -> _Incoming:
 
 
 def _reading(raw: Any) -> Usage:
-    usage = reading_from_dict(raw)
+    snake = {v: k for k, v in _USAGE_CAMEL.items()}
+    usage = reading_from_dict({snake.get(k, k): v for k, v in raw.items()} if isinstance(raw, dict) else raw)
     if usage is None:
         raise ValidationError("field 'usage' is not a credit reading")
     return usage

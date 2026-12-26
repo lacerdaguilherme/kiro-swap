@@ -61,8 +61,9 @@ def test_full_export_carries_settings_readings_and_the_active_number(tmp_path):
     assert data["full"] is True and data["activeAccountNumber"] == 1
     assert data["settings"] == {"strategy.default": "best"}  # only what the user set
     first, second = data["accounts"]
-    assert first["usage"]["used"] == 10.0 and first["usage"]["fetched_at"] == "2026-12-20T10:00:00+00:00"
+    assert first["usage"]["used"] == 10.0 and first["usage"]["fetchedAt"] == "2026-12-20T10:00:00+00:00"
     assert "usage" not in second  # no reading cached for it
+    assert first["usage"]["resetsOn"] == "2027-01-01" and "resets_on" not in first["usage"]
 
 
 def test_full_export_without_a_cache_has_no_readings(tmp_path):
