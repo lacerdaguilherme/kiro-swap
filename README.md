@@ -71,6 +71,8 @@ kswap --version
 kswap switch --strategy best --json
 ```
 
+**Run again on another account: `kswap exec`.** `kswap exec -- chat --no-interactive "..."` runs `kiro-cli` with those arguments on the live login. When it exits with `1` and `UsageLimitReachedError` on stderr, kswap marks that account as exhausted, switches with `--strategy best` (or `next-available`), and runs the **same arguments** again, once per account that is left (an account that refused is not tried twice, so it always ends). stdout and stdin are yours, stderr is passed through as it arrives, and the exit code is the last run's. `--resume` is never added for you: the arguments are repeated as you typed them. It skips an account that a `kswap run` is using, and, like `auto` with an exhausted account, it does not wait for the cooldown (the switch is recorded, so a later `auto` waits from it). It is meant for scripts and `--no-interactive`; for a terminal session use plain `kiro-cli` or `kswap run`.
+
 **Switch by itself: `kswap auto`.** It reads the credits of the **active** account from kiro-cli (never the cache) and switches when the percent **used** reaches the limit, or the account is exhausted. The limit is, in this order: `--threshold PCT`, the account's own `kswap threshold ACCOUNT PCT`, then the setting `autoswitch.threshold` (default 99). A candidate that is itself at or over its own limit is not chosen.
 
 ```bash
@@ -103,6 +105,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `alias`, `priority` | Alias (lowercase, not numeric) and priority 0-1000 |
 | `threshold [ACCOUNT] [PCT]` | Percent of credit **used** at which `auto` leaves the account (40-99.9). No argument lists them; `--unset` clears one |
 | `auto` | Switch away from the active account at its limit: `--once`, `--interval S`, `--threshold PCT`, `--cooldown S`, `--strategy best\|next-available`, `--dry-run`, `--json` |
+| `exec -- ARGS` | Run kiro-cli on the live login; on `UsageLimitReachedError` switch (`--strategy best\|next-available`) and run the same ARGS again, once per account left |
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |

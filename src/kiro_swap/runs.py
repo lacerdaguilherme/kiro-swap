@@ -57,7 +57,7 @@ _LOCK_WAIT = 0.01
 Runner = Callable[[Sequence[str], Mapping[str, str]], int]
 
 
-def _child_env(base: Mapping[str, str], xdg: Path | None = None) -> dict[str, str]:
+def child_env(base: Mapping[str, str], xdg: Path | None = None) -> dict[str, str]:
     """kswap's clean environment for kiro-cli, but with the user's own colors: this child is interactive."""
     env = clean_env(base, xdg_data_home=xdg)
     if "NO_COLOR" in base:
@@ -266,7 +266,7 @@ def prepare_profile(
     if slot.token_type is None:
         raise ConfigError(f"account {account.number} has no stored login")
     xdg = ensure_dir(profile_dir(account) / XDG_NAME)
-    env = _child_env(base_env, xdg)
+    env = child_env(base_env, xdg)
     profile_kiro = ensure_dir(xdg / "kiro-cli")
     db = _create_database(profile_kiro, cli, env)
     _share_runtime(profile_kiro, paths.kiro_data_dir())
@@ -359,7 +359,7 @@ class RunResult:
 
 
 @contextlib.contextmanager
-def _forward_signals(child: subprocess.Popen) -> Iterator[None]:
+def forward_signals(child: subprocess.Popen) -> Iterator[None]:
     """SIGTERM and SIGHUP sent to kswap go to the child (Ctrl-C already reaches it as the foreground group)."""
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -373,7 +373,7 @@ def _forward_signals(child: subprocess.Popen) -> Iterator[None]:
             signal.signal(sig, handler if handler is not None else signal.SIG_DFL)
 
 
-def _exit_code(returncode: int) -> int:
+def exit_code(returncode: int) -> int:
     return 128 - returncode if returncode < 0 else returncode
 
 
@@ -385,10 +385,10 @@ def inherit_terminal(argv: Sequence[str], env: Mapping[str, str], *, pass_fds: S
         child = subprocess.Popen(list(argv), env=dict(env), pass_fds=tuple(pass_fds))
     except OSError as exc:
         raise KiroCliError(f"cannot run kiro-cli: {exc.strerror or exc}") from None
-    with _forward_signals(child):
+    with forward_signals(child):
         while True:
             try:
-                return _exit_code(child.wait())
+                return exit_code(child.wait())
             except KeyboardInterrupt:
                 continue
 
@@ -416,7 +416,7 @@ def run_account(
             lock = held.enter_context(RunLock(current))
             run = runner or functools.partial(inherit_terminal, pass_fds=(lock.fd,))
             live = _is_live(store, roster, current)
-            env, warnings = (_child_env(base_env), []) if live else prepare_profile(store, current, cli, base_env)
+            env, warnings = (child_env(base_env), []) if live else prepare_profile(store, current, cli, base_env)
         try:
             code = run([str(cli), *args], env)
         finally:

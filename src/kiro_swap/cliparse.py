@@ -38,6 +38,7 @@ NOT_IMPLEMENTED = frozenset({
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
 FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
 ROOT_EXEMPT = frozenset({"help", "upgrade"})
+PASSTHROUGH_COMMANDS = frozenset({"run", "exec"})  # what follows `--` goes to kiro-cli
 
 
 def _takes_value(token: str) -> bool:
@@ -93,6 +94,9 @@ commands:
                              [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
   run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);
                              without ACCOUNT, the one mapped to this directory
+  exec -- ARGS              run kiro-cli on the live login; when it fails for lack of credit (UsageLimitReachedError),
+                             switch with --strategy best|next-available and run ARGS again, once per account left
+                             (non-interactive use: stderr is passed through; --resume is never added)
   map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
   unmap [PATH]               drop the mapping of a directory (default: this one)
   swap A B                   exchange the numbers of two accounts
@@ -167,11 +171,11 @@ _FLAG_HELP = {
 
 
 def split_passthrough(argv: Sequence[str]) -> tuple[list[str], list[str]]:
-    """`kswap [--debug] run [ACCOUNT] -- ARGS`: what follows the first `--` is for kiro-cli, not for kswap."""
+    """`kswap [--debug] run [ACCOUNT] -- ARGS` (and `exec -- ARGS`): what follows the first `--` is for kiro-cli, not for kswap."""
     lead = 0
     while lead < len(argv) and argv[lead] in GLOBAL_LEADING_FLAGS:
         lead += 1
-    if lead < len(argv) and argv[lead] == "run" and "--" in argv[lead:]:
+    if lead < len(argv) and argv[lead] in PASSTHROUGH_COMMANDS and "--" in argv[lead:]:
         cut = list(argv).index("--", lead)
         return list(argv[:cut]), list(argv[cut + 1:])
     return list(argv), []
@@ -214,7 +218,7 @@ RULES: tuple[Rule, ...] = (
     Rule("usable_first", "--usable-first", "'list'", _only("list")),
     Rule("json", "--json", "list, status, switch, auto and config list/get",
          lambda c, o: c in ("list", "status", "switch", "auto") or (c == "config" and config_verb(o) in ("list", "get"))),
-    Rule("strategy", "--strategy", "'switch' without an account and 'auto'", lambda c, o: (c == "switch" and not o) or c == "auto"),
+    Rule("strategy", "--strategy", "'switch' without an account, 'auto' and 'exec'", lambda c, o: (c == "switch" and not o) or c in ("auto", "exec")),
     Rule("once", "--once", "'auto'", _only("auto")),
     Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
     Rule("interval", "--interval", "'auto'", _only("auto")),
@@ -246,7 +250,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
     "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
-    "run": (0, 1, "ACCOUNT"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
+    "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
 NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
 CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
@@ -276,6 +280,8 @@ def _check_config(operands: list[str]) -> None:
 
 def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
+    if command == "exec" and not args.passthrough:
+        raise UsageError("'exec' needs the kiro-cli arguments after `--`, for example: kswap exec -- chat --no-interactive \"hi\"")
     if command == "config":
         _check_config(operands)
     if command in ("alias", "priority", "threshold") and args.unset and len(operands) != 1:

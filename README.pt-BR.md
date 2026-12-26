@@ -71,6 +71,8 @@ kswap --version
 kswap switch --strategy best --json
 ```
 
+**Repetir em outra conta: `kswap exec`.** `kswap exec -- chat --no-interactive "..."` roda o `kiro-cli` com esses argumentos no login vivo. Quando ele sai com `1` e `UsageLimitReachedError` no stderr, o kswap marca a conta como esgotada, troca com `--strategy best` (ou `next-available`) e roda os **mesmos argumentos** de novo, uma vez por conta que sobrou (uma conta que recusou não é tentada duas vezes, então sempre termina). O stdout e o stdin são seus, o stderr passa direto, e o código de saída é o da última execução. O `--resume` nunca é adicionado por você: os argumentos se repetem como você digitou. Pula uma conta que um `kswap run` está usando e, como o `auto` com conta esgotada, não espera o cooldown (a troca fica registrada, então um `auto` posterior espera a partir dela). Serve para scripts e `--no-interactive`; numa sessão de terminal use o `kiro-cli` puro ou o `kswap run`.
+
 **Trocar sozinho: `kswap auto`.** Lê o crédito da conta **ativa** direto do kiro-cli (nunca do cache) e troca quando o percentual **usado** chega ao limite, ou a conta está esgotada. O limite é, nesta ordem: `--threshold PCT`, o da própria conta (`kswap threshold CONTA PCT`) e a chave `autoswitch.threshold` (padrão 99). Uma candidata que já está no próprio limite, ou acima, não é escolhida.
 
 ```bash
@@ -103,6 +105,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `alias`, `priority` | Alias (minúsculo, não numérico) e prioridade 0-1000 |
 | `threshold [CONTA] [PCT]` | Percentual de crédito **usado** em que o `auto` sai da conta (40-99,9). Sem argumento lista; `--unset` limpa |
 | `auto` | Sai da conta ativa no limite: `--once`, `--interval S`, `--threshold PCT`, `--cooldown S`, `--strategy best\|next-available`, `--dry-run`, `--json` |
+| `exec -- ARGS` | Roda o kiro-cli no login vivo; em `UsageLimitReachedError` troca (`--strategy best\|next-available`) e roda os mesmos ARGS de novo, uma vez por conta que sobrou |
 | `run [CONTA] [-- ARGS]` | **Experimental.** Roda o kiro-cli como essa conta só neste processo |
 | `map [CONTA [CAMINHO]]`, `unmap [CAMINHO]` | **Experimental.** Escolhe a conta que o `run` usa num diretório (sem argumento: lista) |
 | `swap A B`, `move CONTA N` | Renumera as contas |

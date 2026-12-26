@@ -1,0 +1,271 @@
+"""`kswap exec -- ARGS`: the command runs again as another account when kiro-cli refuses for lack of credit."""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+from helpers_exec import exhausted, healthy, make_exec_kiro, user_calls
+from helpers_switch import make_world
+
+from kiro_swap import autoswitch, cli, kirodb, paths, retry, runs
+from kiro_swap.exceptions import ConfigError
+from kiro_swap.kirodb import read_account_rows
+from kiro_swap.usage import UsageCache
+
+ARGS = ["chat", "--no-interactive", "hello"]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.delenv("KSWAP_ALLOW_ROOT", raising=False)
+    monkeypatch.setenv("KSWAP_ALLOW_ROOT", "1")
+    w = make_world(tmp_path, monkeypatch, tags=("a", "b", "c"))
+    monkeypatch.setenv("KSWAP_KIRO_CLI", str(w.cli))
+    return w
+
+
+def _kiro(world, *tokens: dict):
+    merged: dict = {}
+    for t in tokens:
+        merged.update(t)
+    make_exec_kiro(world.cli_dir, merged)
+
+
+def _live_tag(world) -> str:
+    return read_account_rows(world.db).auth_kv["kirocli:odic:token"].split("FAKE-ACCESS-")[1].split('"')[0]
+
+
+def _ctx(world, **over):
+    base = dict(store=world.store, cli=world.cli, base_env={**world.env, "XDG_DATA_HOME": str(paths.kiro_data_dir().parent)},
+                cache=UsageCache(paths.cache_dir() / "usage.json"), ttl=300.0, notify=lambda m: notes.append(m))
+    base.update(over)
+    return retry.ExecContext(**base)
+
+
+notes: list[str] = []
+
+
+@pytest.fixture(autouse=True)
+def _clear_notes():
+    notes.clear()
+
+
+def test_a_command_that_succeeds_runs_once_and_nothing_switches(world):
+    _kiro(world, healthy("a"), healthy("b"), healthy("c"))
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == 0
+
+    assert [c["argv"] for c in user_calls(world.cli_dir)] == [ARGS] and _live_tag(world) == "a"
+    assert notes == []
+
+
+def test_a_credit_refusal_switches_with_best_and_runs_the_same_arguments_again(world):
+    _kiro(world, exhausted("a"), healthy("b"), healthy("c"))
+
+    code = retry.exec_with_retry(_ctx(world), ARGS)
+
+    assert code == 0 and _live_tag(world) == "b"
+    calls = user_calls(world.cli_dir)
+    assert [c["argv"] for c in calls] == [ARGS, ARGS]  # as they came: no --resume
+    assert [c["token"] for c in calls] == ["FAKE-ACCESS-a", "FAKE-ACCESS-b"]
+    assert any("account 1" in n and "usage limit" in n for n in notes) and any("switched to account 2" in n for n in notes)
+    assert world.store.load().active == 2
+
+
+def test_each_account_is_tried_once_and_the_last_exit_code_is_returned(world):
+    _kiro(world, exhausted("a"), exhausted("b"), exhausted("c"))
+
+    code = retry.exec_with_retry(_ctx(world), ARGS)
+
+    assert code == 1
+    tokens = [c["token"] for c in user_calls(world.cli_dir)]
+    assert sorted(tokens) == ["FAKE-ACCESS-a", "FAKE-ACCESS-b", "FAKE-ACCESS-c"]  # each exactly once
+    assert any("no other account to try" in n for n in notes)
+
+
+def test_it_goes_on_to_a_third_account(world):
+    _kiro(world, exhausted("a"), exhausted("b"), healthy("c"))
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == 0
+
+    assert _live_tag(world) == "c" and len(user_calls(world.cli_dir)) == 3
+
+
+@pytest.mark.parametrize("spec", [
+    {"rc": 1, "stderr": "some other error\n"},  # exit 1 without the marker
+    {"rc": 2, "stderr": "UsageLimitReachedError\n"},  # the marker with another exit code
+])
+def test_only_exit_one_with_the_marker_retries(world, spec):
+    _kiro(world, {"FAKE-ACCESS-a": spec, "FAKE-ACCESS-b": {"rc": 0}})
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == spec["rc"]
+
+    assert len(user_calls(world.cli_dir)) == 1 and _live_tag(world) == "a"
+
+
+def test_an_account_a_run_holds_is_not_chosen(world):
+    _kiro(world, exhausted("a"), healthy("b"), healthy("c"))
+    busy = world.store.load().accounts[2]
+
+    with runs.RunLock(busy):
+        assert retry.exec_with_retry(_ctx(world), ARGS) == 0
+
+    assert _live_tag(world) == "c"
+
+
+def test_when_every_other_account_is_busy_it_stops_with_the_failure(world):
+    _kiro(world, exhausted("a"), healthy("b"), healthy("c"))
+    roster = world.store.load()
+
+    with runs.RunLock(roster.accounts[2]), runs.RunLock(roster.accounts[3]):
+        assert retry.exec_with_retry(_ctx(world), ARGS) == 1
+
+    assert _live_tag(world) == "a" and any("no other account" in n for n in notes)
+
+
+def test_a_live_login_no_account_owns_is_not_switched(world):
+    from helpers_db import sample_rows
+
+    _kiro(world, exhausted("x"), healthy("b"))
+    kirodb.swap_account_rows(world.db, lambda cur: sample_rows("x"))
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == 1
+
+    assert _live_tag(world) == "x" and any("not a managed account" in n for n in notes)
+
+
+def test_a_switch_that_fails_reports_it_and_returns_the_exit_code(world, monkeypatch):
+    _kiro(world, exhausted("a"), healthy("b"))
+    monkeypatch.setattr(retry.switcher, "switch_to", lambda *a, **k: (_ for _ in ()).throw(ConfigError("boom")))
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == 1
+
+    assert any("could not switch" in n and "boom" in n for n in notes)
+
+
+def test_switch_warnings_are_passed_on(world, monkeypatch):
+    _kiro(world, exhausted("a"), healthy("b"))
+    real = retry.switcher.switch_to
+
+    def with_warning(*a, **k):
+        from dataclasses import replace
+        result = real(*a, **k)
+        return replace(result, warnings=("something to know",))
+
+    monkeypatch.setattr(retry.switcher, "switch_to", with_warning)
+
+    assert retry.exec_with_retry(_ctx(world), ARGS) == 0
+    assert "warning: something to know" in notes
+
+
+def test_no_accounts_is_an_error_before_anything_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("KSWAP_HOME", str(tmp_path / "empty"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    from kiro_swap.store import Store
+
+    ctx = retry.ExecContext(Store(tmp_path / "empty"), tmp_path / "kiro-cli", {}, UsageCache(tmp_path / "u.json"), 300.0)
+    with pytest.raises(ConfigError, match="No accounts"):
+        retry.exec_with_retry(ctx, ARGS)
+
+
+def test_the_switch_is_recorded_for_the_auto_cooldown(world):
+    _kiro(world, exhausted("a"), healthy("b"))
+
+    retry.exec_with_retry(_ctx(world), ARGS)
+
+    state = autoswitch.read_json(paths.cache_dir() / autoswitch.STATE_FILE)
+    assert state["from"] == 1 and state["to"] == 2 and state["lastSwitchAt"]
+
+
+def test_the_real_usage_reading_of_the_refused_account_is_cached(world):
+    _kiro(world, exhausted("a"), healthy("b"))
+
+    retry.exec_with_retry(_ctx(world), ARGS)
+
+    cached = UsageCache(paths.cache_dir() / "usage.json").get(world.store.load().accounts[1].fingerprint)
+    assert cached is not None and cached.exhausted is True
+
+
+def test_next_available_can_be_the_strategy(world):
+    _kiro(world, exhausted("a"), healthy("b"), healthy("c"))
+
+    assert retry.exec_with_retry(_ctx(world, strategy="next-available"), ARGS) == 0
+
+    assert _live_tag(world) == "b"
+
+
+# --- the pieces ---------------------------------------------------------------------------------------------
+
+
+def test_hit_limit_needs_exit_one_and_the_name_even_inside_color_codes():
+    assert retry.hit_limit(1, "x\x1b[31mUsageLimitReachedError\x1b[0m") is True
+    assert retry.hit_limit(0, "UsageLimitReachedError") is False
+    assert retry.hit_limit(1, "other") is False
+
+
+def test_run_child_passes_stderr_through_and_keeps_its_tail(capfd, tmp_path):
+    script = tmp_path / "noisy"
+    script.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('x' * 100000 + 'END')\nsys.exit(3)\n")
+    script.chmod(0o755)
+
+    code, tail = retry.run_child([str(script)], {})
+
+    assert code == 3 and tail.endswith("END") and len(tail) <= retry.TAIL_BYTES
+    assert capfd.readouterr().err.endswith("END")  # all of it went through
+
+
+def test_run_child_reports_a_command_that_cannot_start(tmp_path):
+    from kiro_swap.exceptions import KiroCliError
+
+    with pytest.raises(KiroCliError, match="cannot run kiro-cli"):
+        retry.run_child([str(tmp_path / "missing")], {})
+
+
+def test_run_child_waits_through_ctrl_c(tmp_path, monkeypatch):
+    script = tmp_path / "quick"
+    script.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(0.3)\n")
+    script.chmod(0o755)
+    real_wait = retry.subprocess.Popen.wait
+    state = {"raised": False}
+
+    def wait(self, *a, **k):
+        if not state["raised"]:
+            state["raised"] = True
+            raise KeyboardInterrupt
+        return real_wait(self, *a, **k)
+
+    monkeypatch.setattr(retry.subprocess.Popen, "wait", wait)
+
+    assert retry.run_child([str(script)], {})[0] == 0
+
+
+# --- the command line -----------------------------------------------------------------------------------------
+
+
+def test_the_command_runs_end_to_end_and_forwards_stdout_stderr_and_the_exit_code(world, capfd):
+    _kiro(world, exhausted("a"), healthy("b", rc=7, stderr="from b\n"))
+
+    code = cli.main(["exec", "--", *ARGS])
+
+    out, err = capfd.readouterr()
+    assert code == 7 and "answer from b" in out
+    assert "UsageLimitReachedError" in err and "from b" in err and "switched to account 2" in err
+
+
+def test_exec_needs_arguments_after_the_double_dash(world, capsys):
+    assert cli.main(["exec"]) == 2
+    assert "after `--`" in capsys.readouterr().err
+
+
+def test_exec_takes_the_strategy_flag_and_no_account(world, capsys):
+    assert cli.main(["exec", "--strategy", "best", "x", "--", "chat"]) == 2  # 'x' is not an operand of exec
+    assert cli.main(["list", "--strategy", "best"]) == 2
+    assert "--strategy only applies" in capsys.readouterr().err
+
+
+def test_exec_with_the_next_available_strategy_end_to_end(world, capfd):
+    _kiro(world, exhausted("a"), healthy("b"))
+
+    assert cli.main(["exec", "--strategy", "next-available", "--", *ARGS]) == 0
+    assert _live_tag(world) == "b"

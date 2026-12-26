@@ -187,9 +187,10 @@ def _last_switch(ctx: Context) -> datetime | None:
     return parse_timestamp(raw.get("lastSwitchAt")) if isinstance(raw, dict) else None
 
 
-def _record_switch(ctx: Context, now: datetime, source: Account, target: Account) -> None:
+def record_switch(state_path: Path | None, now: datetime, source: Account, target: Account) -> None:
+    """Keep the time of a switch for the cooldown (`auto` and `exec` both write it, `auto` reads it)."""
     try:
-        atomic_write_json(_state_path(ctx), {
+        atomic_write_json(state_path or paths.cache_dir() / STATE_FILE, {
             "schemaVersion": SCHEMA_VERSION, "lastSwitchAt": now.isoformat(timespec="seconds"),
             "from": source.number, "to": target.number,
         })
@@ -293,7 +294,7 @@ def _switch(ctx: Context, opts: Options, active: Account, target: Account, reaso
     if not result.switched:
         action = ACTION_NONE if result.reason == switcher.REASON_ALREADY_ACTIVE else ACTION_BLOCKED
         return _outcome(ctx, opts, action, result.reason, result.message, warnings=result.warnings, **fields)
-    _record_switch(ctx, ctx.clock(), active, target)
+    record_switch(ctx.state_path, ctx.clock(), active, target)
     return _outcome(ctx, opts, ACTION_SWITCHED, reason,
                     f"Switched from {_label(active)} to {_label(target)} ({fields['used_percent']:g}% used, limit {fields['threshold']:g}%)",
                     to=target, warnings=result.warnings, **fields)
