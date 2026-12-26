@@ -37,7 +37,9 @@ NOT_IMPLEMENTED = frozenset({
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
 FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
-ROOT_EXEMPT = frozenset({"help", "upgrade"})
+ROOT_EXEMPT = frozenset({"help", "upgrade", "completion"})  # also: no repair of a half-written slot, no write at all
+COMPLETION_SHELLS = ("bash", "zsh", "fish")
+COMPLETION_ACCOUNTS = "accounts"  # `kswap completion accounts`: what the completion scripts call, not a shell
 PASSTHROUGH_COMMANDS = frozenset({"run", "exec"})  # what follows `--` goes to kiro-cli
 
 
@@ -97,6 +99,7 @@ commands:
   exec -- ARGS              run kiro-cli on the live login; when it fails for lack of credit (UsageLimitReachedError),
                              switch with --strategy best|next-available and run ARGS again, once per account left
                              (non-interactive use: stderr is passed through; --resume is never added)
+  completion bash|zsh|fish   print a shell completion script (eval "$(kswap completion bash)")
   map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
   unmap [PATH]               drop the mapping of a directory (default: this one)
   swap A B                   exchange the numbers of two accounts
@@ -250,7 +253,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
     "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
-    "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
+    "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "completion": (1, 1, "SHELL"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
 NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
 CONFIG_OPERANDS = {"list": 0, "path": 0, "get": 1, "unset": 1, "set": 2}
@@ -280,6 +283,8 @@ def _check_config(operands: list[str]) -> None:
 
 def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
+    if command == "completion" and operands[0] not in (*COMPLETION_SHELLS, COMPLETION_ACCOUNTS):
+        raise UsageError(f"unknown shell {operands[0]!r}; use one of {', '.join(COMPLETION_SHELLS)}")
     if command == "exec" and not args.passthrough:
         raise UsageError("'exec' needs the kiro-cli arguments after `--`, for example: kswap exec -- chat --no-interactive \"hi\"")
     if command == "config":

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import retry, settings, switcher, transfer
+from . import completion, retry, settings, switcher, transfer
 from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, parse, validate
 from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
@@ -186,6 +186,15 @@ def _cmd_exec(args: argparse.Namespace) -> int:
     ctx = retry.ExecContext(_store(), cli, os.environ, _usage_cache(), _ttl(), backups_keep=int(settings.get(None, "backups.keep").value),
                             strategy=args.strategy or retry.DEFAULT_STRATEGY)
     return retry.exec_with_retry(ctx, args.passthrough)
+
+
+def _cmd_completion(args: argparse.Namespace) -> int:
+    shell = args.operands[0]
+    if shell == completion.ACCOUNTS_VERB:  # what the scripts call while you press TAB: quiet, read-only
+        sys.stdout.write("".join(f"{word}\n" for word in completion.account_words(_store())))
+    else:
+        sys.stdout.write(completion.script(shell))
+    return EXIT_OK
 
 
 def _mapped_account(store: Store, directory: str):
@@ -404,7 +413,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "exec": _cmd_exec, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }

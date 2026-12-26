@@ -29,6 +29,16 @@ kswap --version
 
 `kswap` and `kiro-swap` are the same command. With pipx: `pipx install kiro-swap`. To update: `kswap upgrade`. For the unreleased `main` branch: `uv tool install git+https://github.com/lacerdaguilherme/kiro-swap`.
 
+### Shell completion
+
+```bash
+eval "$(kswap completion bash)"     # bash: add it to ~/.bashrc
+eval "$(kswap completion zsh)"      # zsh: add it to ~/.zshrc (after compinit)
+kswap completion fish | source      # fish: or save it as ~/.config/fish/completions/kswap.fish
+```
+
+The scripts are generated from the command line parser, so they always match this version. They complete commands, flags, the values of `--strategy`, `--social` and `--license`, `config` actions and keys, files for `export`, `import` and `map`, and **accounts** (numbers, aliases and e-mails) wherever a command takes one: the script asks `kswap completion accounts`, which only reads `sequence.json`. The bash script is tested against a real bash; the zsh and fish ones are checked for structure only (see [Limitations](#limitations)).
+
 ## Quick start
 
 1. **Register the account you are logged in with.** Log in the normal way, then save it:
@@ -105,6 +115,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `alias`, `priority` | Alias (lowercase, not numeric) and priority 0-1000 |
 | `threshold [ACCOUNT] [PCT]` | Percent of credit **used** at which `auto` leaves the account (40-99.9). No argument lists them; `--unset` clears one |
 | `auto` | Switch away from the active account at its limit: `--once`, `--interval S`, `--threshold PCT`, `--cooldown S`, `--strategy best\|next-available`, `--dry-run`, `--json` |
+| `completion bash\|zsh\|fish` | Print a shell completion script |
 | `exec -- ARGS` | Run kiro-cli on the live login; on `UsageLimitReachedError` switch (`--strategy best\|next-available`) and run the same ARGS again, once per account left |
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
@@ -184,6 +195,7 @@ Pull requests are welcome. Write a test that fails first, keep the suite green, 
 - Switching does not restart a running kiro-cli. Whether a running `kiro-cli acp` re-reads the token after a switch was not measured; `kswap switch` warns with the PIDs.
 - A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing for a moment: kswap writes a note in `pending/` first, and the next command (any command except `help` and `upgrade`) brings `sequence.json` in line and says so on stderr. Nothing is lost.
 - `auto` reads the credit of the active account and counts the reset at the start of the `resets_on` day in UTC; that the credit really resets then is [A MEDIR]. It does not restart a running kiro-cli.
+- The zsh and fish completion scripts are generated and checked for structure only; they were not run in a real zsh or fish.
 - Not implemented yet: `tui`, `watch`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## License
