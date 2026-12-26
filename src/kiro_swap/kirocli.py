@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -119,22 +120,33 @@ def private_cwd() -> Iterator[str]:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+DRAIN_SECONDS = 2.0  # after the kill: how long to wait for the pipes to close
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    """SIGKILL the child's whole process group: the v3 runtime may be a grandchild that would outlive it."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:  # already gone
+        proc.kill()
+
+
 def _run(cli: Path, args: list[str], env: Mapping[str, str], timeout: float):
+    """Run kiro-cli in a private directory, in its own process group; on a timeout the whole group is killed."""
     try:
         with private_cwd() as workdir:
-            return subprocess.run(
-                [str(cli), *args],
-                env=dict(env),
-                cwd=workdir,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=timeout,
-                stdin=subprocess.DEVNULL,
-                check=False,
+            proc = subprocess.Popen(
+                [str(cli), *args], env=dict(env), cwd=workdir, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
             )
-    except subprocess.TimeoutExpired:
-        raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
+            try:
+                out, err = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_group(proc)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.communicate(timeout=DRAIN_SECONDS)
+                raise KiroCliError(f"kiro-cli {args[0]} timed out after {timeout:g}s") from None
+            return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
     except OSError as exc:
         raise KiroCliError(f"cannot run kiro-cli {args[0]}: {exc.strerror or exc}") from None
 
