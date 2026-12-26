@@ -23,7 +23,7 @@ from helpers_data import bundle, entry, fake_tool, tool_calls, write_bundle
 from helpers_db import make_db, sample_rows
 from helpers_switch import rows_for
 
-from kiro_swap import __version__, cli, kirodb, listing, paths
+from kiro_swap import __version__, cli, cliparse, kirodb, listing, paths
 from kiro_swap.exceptions import ConfigError, KiroCliError
 from kiro_swap.models import Usage
 
@@ -65,7 +65,7 @@ def live_fingerprint(w) -> str | None:
     ],
 )
 def test_st_006_ac_1_legacy_spellings_translate_to_the_subcommand_form(legacy, canonical):
-    assert cli.translate(legacy) == canonical
+    assert cliparse.translate(legacy) == canonical
 
 
 @pytest.mark.parametrize("argv", [["--switch-to"], ["--switch-to", "--force"], ["--remove-account"], ["--export"]])
@@ -86,12 +86,12 @@ def test_st_006_ac_1_a_legacy_flag_that_needs_a_value_without_one_is_a_usage_err
     (["--switch-to="], ["switch", ""]),
 ])
 def test_st_006_ac_1_a_legacy_flag_with_equals_translates_like_the_spaced_form(legacy, canonical):
-    assert cli.translate(legacy) == canonical
+    assert cliparse.translate(legacy) == canonical
 
 
 @pytest.mark.parametrize("argv", [["--list=1"], ["--bogus=2"]])
 def test_st_006_ac_1_equals_on_a_flag_without_operand_or_unknown_is_left_to_the_parser(argv):
-    assert cli.translate(argv)[0] == argv[0]
+    assert cliparse.translate(argv)[0] == argv[0]
 
 
 def test_st_006_ac_1_legacy_equals_form_runs_the_command(tmp_path, monkeypatch, capsys):
@@ -104,7 +104,7 @@ def test_st_006_ac_1_legacy_equals_form_runs_the_command(tmp_path, monkeypatch, 
 
 
 def test_st_006_ac_1_a_legacy_optional_value_is_not_taken_from_a_flag():
-    assert cli.translate(["--login", "--alias", "x"]) == ["login", "--alias", "x"]
+    assert cliparse.translate(["--login", "--alias", "x"]) == ["login", "--alias", "x"]
 
 
 def test_st_006_ac_1_legacy_list_and_ls_print_what_list_prints(tmp_path, monkeypatch, capsys):

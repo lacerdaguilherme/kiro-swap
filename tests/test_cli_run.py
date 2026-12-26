@@ -9,7 +9,7 @@ from helpers_auto import live_fingerprint, fingerprint_of
 from helpers_cli import cli_world, run
 from helpers_run import child_calls, configure, make_run_kiro
 
-from kiro_swap import accounts, autoswitch, paths, runs
+from kiro_swap import accounts, autoswitch, cliparse, paths, runs
 
 
 @pytest.fixture
@@ -238,11 +238,11 @@ def test_bad_arguments_are_usage_errors(world, capsys, argv):
 def test_split_passthrough_only_applies_to_run():
     from kiro_swap import cli
 
-    assert cli.split_passthrough(["run", "2", "--", "chat", "--", "x"]) == (["run", "2"], ["chat", "--", "x"])
-    assert cli.split_passthrough(["--debug", "--json", "run", "--", "a"]) == (["--debug", "--json", "run"], ["a"])
-    assert cli.split_passthrough(["list", "--", "a"]) == (["list", "--", "a"], [])
-    assert cli.split_passthrough(["run", "2"]) == (["run", "2"], [])
-    assert cli.split_passthrough([]) == ([], [])
+    assert cliparse.split_passthrough(["run", "2", "--", "chat", "--", "x"]) == (["run", "2"], ["chat", "--", "x"])
+    assert cliparse.split_passthrough(["--debug", "--json", "run", "--", "a"]) == (["--debug", "--json", "run"], ["a"])
+    assert cliparse.split_passthrough(["list", "--", "a"]) == (["list", "--", "a"], [])
+    assert cliparse.split_passthrough(["run", "2"]) == (["run", "2"], [])
+    assert cliparse.split_passthrough([]) == ([], [])
 
 
 def test_help_lists_run_map_and_unmap(capsys):
