@@ -30,7 +30,7 @@ SHIM_PEEK_BYTES = 4096
 
 # variables that would point kiro-cli at another login or database (DD-13). KIRO_DATA_DIR was
 # measured to have no effect on the database and stays dropped as harmless.
-# [A MEDIR] KIRO_TEST_DB_PATH: the name is in the binary; that it moves the database
+# [to be measured] KIRO_TEST_DB_PATH: the name is in the binary; that it moves the database
 # is not measured, so it is dropped to be safe. KIRO_RUNTIME_DIR is likewise unmeasured and kept.
 DROPPED_ENV = (
     "KIRO_API_KEY", "KIRO_HOME", "KIRO_DATA_DIR", "KIRO_DAEMON_DIR", "KIRO_SESSION_ID", "KIRO_TEST_DB_PATH",
@@ -218,7 +218,7 @@ def running_pids(cli: Path, proc_root: Path = Path("/proc")) -> list[int]:
     The parent is NOT skipped: a kiro-cli that is our parent (`bash -c 'kswap switch'` run by it)
     is a running kiro-cli that the switch must warn about (ST-003/AC-6).
 
-    [A MEDIR] heuristic: a process counts when its exe is the same file as `cli`, or is a
+    [to be measured] heuristic: a process counts when its exe is the same file as `cli`, or is a
     `chat-cli*` runtime binary under a `kiro-cli/run/` directory. Which processes the
     kiro-cli v3 really spawns was not measured.
     """

@@ -14,7 +14,7 @@ from pathlib import Path
 def _xdg_data_home() -> Path:
     """$XDG_DATA_HOME when set to an absolute path (the XDG spec), else ~/.local/share.
 
-    That kiro-cli also ignores a relative value is [A MEDIR]; the measured case is an absolute one.
+    That kiro-cli also ignores a relative value is [to be measured]; the measured case is an absolute one.
     """
     raw = os.environ.get("XDG_DATA_HOME", "")
     if raw and os.path.isabs(raw):

@@ -365,7 +365,7 @@ def _process_name(entry: Path) -> str | None:
 def ide_pids(proc_root: Path = Path("/proc")) -> list[int]:
     """PIDs of processes named `kiro` (the IDE and its Electron helpers); `kiro-cli` is another name.
 
-    [A MEDIR] heuristic: the name of the IDE's processes was not measured on every distribution.
+    [to be measured] heuristic: the name of the IDE's processes was not measured on every distribution.
     """
     me = os.getpid()
     try:

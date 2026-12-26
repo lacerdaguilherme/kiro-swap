@@ -406,7 +406,7 @@ def test_st_003_ac_7_a_dir_named_kswap_binaries_is_not_the_shim_dir(tmp_path):
 
 
 def test_st_003_ac_7_clean_env_drops_kiro_test_db_path():
-    # [A MEDIR] whether KIRO_TEST_DB_PATH moves the database: dropped so the child cannot read another login
+    # [to be measured] whether KIRO_TEST_DB_PATH moves the database: dropped so the child cannot read another login
     assert "KIRO_TEST_DB_PATH" not in clean_env({"KIRO_TEST_DB_PATH": "/x"})
 
 

@@ -178,7 +178,7 @@ def _replace_rows(conn: sqlite3.Connection, rows: AccountRows) -> None:
     """Delete every account row (all token types, registration, account state), insert `rows` as TEXT.
 
     A BLOB-declared state value is read as text and written back as TEXT; kiro-cli 3.13.0 stores
-    TEXT there (KA 1.1, typeof=text). Whether another version stores BLOB is [A MEDIR].
+    TEXT there (KA 1.1, typeof=text). Whether another version stores BLOB is [to be measured].
     """
     auth_marks = ",".join("?" * len(AUTH_KV_ACCOUNT_KEYS))
     state_marks = ",".join("?" * len(STATE_ACCOUNT_KEYS))
