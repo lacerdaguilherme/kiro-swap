@@ -99,7 +99,7 @@ msgstr "swap precisa de duas contas diferentes"
 
 #: autoswitch.py
 msgid "Switched from {old} to {new} ({used:g}% used, limit {limit:g}%)"
-msgstr "Troca de {old} para {new} ({used:g}% usado, limite {limit:g}%)"
+msgstr "Trocou de {old} para {new} ({used:g}% usado, limite {limit:g}%)"
 
 #: autoswitch.py
 msgid "{flag} must be between {low:g} and 31536000 seconds"
@@ -283,7 +283,7 @@ msgstr "Desmapeou {directory}"
 
 #: cli.py
 msgid "Exported {count} account(s) to {path} (encrypted; import needs the same passphrase)"
-msgstr "Exportou {count} conta(s) para {path} (criptografado; o import precisa da mesma senha)"
+msgstr "Exportou {count} conta(s) para {path} (criptografado; o import precisa da mesma frase-senha)"
 
 #: cli.py
 msgid "Exported {count} account(s) to {path}"
@@ -462,7 +462,7 @@ msgid ""
 "                             in KSWAP_PASSPHRASE or the keyring); status takes --json; off by default"
 msgstr ""
 "  encryption enable|disable|status\n"
-"                             criptografia em repouso OPCIONAL dos logins guardados (precisa de kiro-swap[encryption] e de uma senha\n"
+"                             criptografia em repouso OPCIONAL dos logins guardados (precisa de kiro-swap[encryption] e de uma frase-senha\n"
 "                             em KSWAP_PASSPHRASE ou no chaveiro); status aceita --json; desligada por padrão"
 
 #: cliparse.py
@@ -535,7 +535,7 @@ msgstr "export: permite escrever credenciais no stdout"
 
 #: cliparse.py
 msgid "export: seal the file with the passphrase (KSWAP_PASSPHRASE or the keyring); stdout then needs no --print-secrets"
-msgstr "export: cifra o arquivo com a senha (KSWAP_PASSPHRASE ou o chaveiro); o stdout então não precisa de --print-secrets"
+msgstr "export: cifra o arquivo com a frase-senha (KSWAP_PASSPHRASE ou o chaveiro); o stdout então não precisa de --print-secrets"
 
 #: cliparse.py
 msgid "export: also the settings, each account's last credit reading and the active number"
@@ -823,7 +823,7 @@ msgstr "este Python não consegue derivar a chave (scrypt): {exc}"
 
 #: crypt.py
 msgid "cannot decrypt: the passphrase is wrong or the data is damaged"
-msgstr "não foi possível decifrar: a senha está errada ou os dados estão danificados"
+msgstr "não foi possível decifrar: a frase-senha está errada ou os dados estão danificados"
 
 #: encryption.py
 msgid "{source}, {verdict}"
@@ -835,7 +835,7 @@ msgstr "nenhuma encontrada (defina KSWAP_PASSPHRASE ou destrave o chaveiro da á
 
 #: encryption.py
 msgid "Passphrase: {key_line}"
-msgstr "Senha: {key_line}"
+msgstr "Frase-senha: {key_line}"
 
 #: encryption.py
 msgid "{name}: {sealed} sealed, {plain} plain"
@@ -859,11 +859,11 @@ msgstr "Criptografia desligada: {changed} arquivo(s) aberto(s), {already} já es
 
 #: encryption.py
 msgid "no passphrase to protect the logins with: set {env_passphrase} (and keep it: without it the logins stay shut), or install libsecret's `secret-tool` and unlock a desktop keyring so kswap can keep a passphrase there"
-msgstr "não há senha para proteger os logins: defina {env_passphrase} (e guarde-a: sem ela os logins ficam trancados), ou instale o `secret-tool` do libsecret e destrave um chaveiro da área de trabalho para o kswap guardar uma senha lá"
+msgstr "não há frase-senha para proteger os logins: defina {env_passphrase} (e guarde-a: sem ela os logins ficam trancados), ou instale o `secret-tool` do libsecret e destrave um chaveiro da área de trabalho para o kswap guardar uma frase-senha lá"
 
 #: encryption.py
 msgid "cannot turn encryption off without the passphrase: {key_hint}"
-msgstr "não dá para desligar a criptografia sem a senha: {key_hint}"
+msgstr "não dá para desligar a criptografia sem a frase-senha: {key_hint}"
 
 #: encryption.py
 msgid "opens the data"
@@ -895,7 +895,7 @@ msgstr "Backend (cryptography): ausente, instale kiro-swap[encryption]"
 
 #: encryption.py
 msgid "A new passphrase was saved in the desktop keyring (service kiro-swap). Losing it loses these logins (you can still log in again with kiro-cli); `secret-tool lookup service kiro-swap account default` shows it"
-msgstr "Uma senha nova foi guardada no chaveiro da área de trabalho (serviço kiro-swap). Perdê-la faz perder estes logins (você ainda pode entrar de novo com o kiro-cli); `secret-tool lookup service kiro-swap account default` a mostra"
+msgstr "Uma frase-senha nova foi guardada no chaveiro da área de trabalho (serviço kiro-swap). Perdê-la faz perder estes logins (você ainda pode entrar de novo com o kiro-cli); `secret-tool lookup service kiro-swap account default` a mostra"
 
 #: encryption.py
 msgid "{profiles} `kswap run` profile(s): the login was taken out of the profile's database (it is in the sealed slot; the next run puts it back)"
@@ -907,7 +907,7 @@ msgstr "não foi possível verificar a cópia convertida de {name}; o original f
 
 #: encryption.py
 msgid "encryption is already on and no passphrase is available: {key_hint}"
-msgstr "a criptografia já está ligada e não há senha disponível: {key_hint}"
+msgstr "a criptografia já está ligada e não há frase-senha disponível: {key_hint}"
 
 #: encryption.py
 msgid "the new encryption state did not read back; nothing was changed"
@@ -1295,11 +1295,11 @@ msgstr "não há ferramenta de chaveiro: instale o `secret-tool` do libsecret ou
 
 #: keysource.py
 msgid "the desktop keyring did not accept the passphrase (is a keyring unlocked?); set KSWAP_PASSPHRASE instead"
-msgstr "o chaveiro da área de trabalho não aceitou a senha (há um chaveiro destravado?); defina KSWAP_PASSPHRASE"
+msgstr "o chaveiro da área de trabalho não aceitou a frase-senha (há um chaveiro destravado?); defina KSWAP_PASSPHRASE"
 
 #: keysource.py
 msgid "the keyring did not return the passphrase it was given; set KSWAP_PASSPHRASE instead"
-msgstr "o chaveiro não devolveu a senha que recebeu; defina KSWAP_PASSPHRASE"
+msgstr "o chaveiro não devolveu a frase-senha que recebeu; defina KSWAP_PASSPHRASE"
 
 #: kirocli.py
 msgid "kiro-cli not found on PATH (the kiro-swap shim in ~/.kswap/bin is skipped)"
@@ -1969,7 +1969,7 @@ msgstr "não há contas para exportar: nenhuma está gerenciada ainda"
 
 #: transfer.py
 msgid "an encrypted export needs a passphrase: set {env_passphrase} (the same one opens the file on import)"
-msgstr "uma exportação cifrada precisa de uma senha: defina {env_passphrase} (a mesma abre o arquivo no import)"
+msgstr "uma exportação cifrada precisa de uma frase-senha: defina {env_passphrase} (a mesma abre o arquivo no import)"
 
 #: transfer.py
 msgid "field {key!r} must be non-empty text"
@@ -2073,7 +2073,7 @@ msgstr "não foi possível ler {src}: {reason}"
 
 #: transfer.py
 msgid "{label} is encrypted: set {env_passphrase} to the passphrase it was exported with"
-msgstr "{label} está cifrado: defina {env_passphrase} com a senha usada na exportação"
+msgstr "{label} está cifrado: defina {env_passphrase} com a frase-senha usada na exportação"
 
 #: transfer.py
 msgid "{label} does not hold UTF-8 text"
@@ -2189,11 +2189,11 @@ msgstr " (só leitura)"
 
 #: tuimodel.py
 msgid "on"
-msgstr "ligada"
+msgstr "ligado"
 
 #: tuimodel.py
 msgid "off"
-msgstr "desligada"
+msgstr "desligado"
 
 #: tuiscreen.py
 msgid "use `kswap list` or `kswap status` instead"
@@ -2225,7 +2225,7 @@ msgstr "(não definido)"
 
 #: vault.py
 msgid "set {env_passphrase} to the passphrase (the same one `kswap encryption enable` used) or unlock the desktop keyring that holds it"
-msgstr "defina {env_passphrase} com a senha (a mesma que o `kswap encryption enable` usou) ou destrave o chaveiro da área de trabalho que a guarda"
+msgstr "defina {env_passphrase} com a frase-senha (a mesma que o `kswap encryption enable` usou) ou destrave o chaveiro da área de trabalho que a guarda"
 
 #: vault.py
 msgid "{state_name}: not an encryption state of this version"
@@ -2233,7 +2233,7 @@ msgstr "{state_name}: não é um estado de criptografia desta versão"
 
 #: vault.py
 msgid "the stored logins are encrypted and no passphrase is available: {key_hint}"
-msgstr "os logins guardados estão cifrados e não há senha disponível: {key_hint}"
+msgstr "os logins guardados estão cifrados e não há frase-senha disponível: {key_hint}"
 
 #: vault.py
 msgid "{name} is encrypted but {state_name} is gone; restore {state_name} from a copy"
@@ -2245,7 +2245,7 @@ msgstr "não foi possível ler {state_name}: {reason}"
 
 #: vault.py
 msgid "the passphrase from {source} does not open the encrypted data; {key_hint}"
-msgstr "a senha vinda de {source} não abre os dados cifrados; {key_hint}"
+msgstr "a frase-senha vinda de {source} não abre os dados cifrados; {key_hint}"
 
 #: vault.py
 msgid "{path} does not hold UTF-8 text"
@@ -2310,3 +2310,11 @@ msgstr "o login que {label} guardava (outro refresh token) foi mantido em unclai
 #: keysource.py
 msgid "the passphrase from {source} has {length} characters; sealing needs at least {minimum} characters (a short one can be guessed offline from a copy of the file)"
 msgstr "a frase-senha vinda de {source} tem {length} caracteres; para selar é preciso ter pelo menos {minimum} caracteres (uma curta pode ser adivinhada offline a partir de uma cópia do arquivo)"
+
+#: tuiloop.py
+msgid "Reading..."
+msgstr "Lendo..."
+
+#: tuiloop.py
+msgid "Refreshing..."
+msgstr "Atualizando..."

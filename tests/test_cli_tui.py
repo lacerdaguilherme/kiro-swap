@@ -90,6 +90,28 @@ def test_kswap_alone_without_a_terminal_is_still_the_usage_error(world, launched
     assert got.code == 2 and "no command given" in got.err and not launched
 
 
+@pytest.mark.parametrize("why", ["dumb", "no curses", "launch refused"])
+def test_kswap_alone_on_a_terminal_that_cannot_draw_the_dashboard_prints_the_help_not_an_error(world, monkeypatch, why):
+    tty_stdin(monkeypatch)
+    stream = tty_stdout(monkeypatch)
+    if why == "dumb":
+        monkeypatch.setenv("TERM", "dumb")
+    elif why == "no curses":
+        monkeypatch.setitem(sys.modules, "curses", None)
+    else:
+        monkeypatch.setattr(tuiscreen, "launch", lambda app, **k: (_ for _ in ()).throw(cli.TerminalUnavailable("curses could not start")))
+
+    assert cli.main([]) == 0 and stream.getvalue().startswith("usage: kswap")
+
+
+def test_kswap_tui_asked_for_by_name_still_fails_where_the_dashboard_cannot_run(world, monkeypatch, capsys):
+    tty_stdin(monkeypatch)
+    monkeypatch.setattr(sys, "stdout", TtyStream())
+    monkeypatch.setenv("TERM", "dumb")
+
+    assert cli.main(["tui"]) == 1
+
+
 def test_the_dashboard_goes_through_the_checks_of_every_command(world, launched, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_refuse_root", lambda: (_ for _ in ()).throw(cli.KswapError("no root")))
 

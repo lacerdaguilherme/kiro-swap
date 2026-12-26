@@ -43,6 +43,9 @@ def _guard(action: Callable[[], m.Notice]) -> m.Notice:
         return m.Notice(printable(str(exc) or type(exc).__name__), error=True)
 
 
+_CHANGING = (m.SWITCH, m.TOGGLE_DISABLED, m.TOGGLE_AUTO)  # the actions that change an account or the auto-switch
+
+
 class Loop:
     def __init__(self, app: App, screen: Screen, state: m.State, clock: Callable[[], float] = time.monotonic) -> None:
         self.app, self.screen, self.state, self.clock = app, screen, state, clock
@@ -114,13 +117,13 @@ class Loop:
 
     def _watch(self, mode: str, can_return: bool) -> None:
         self.state = replace(self.state, mode=mode, can_return=can_return, message="")
-        self._refresh("Reading...", refresh=mode == m.MODE_WATCH and not self.state.auto)
+        self._refresh(_("Reading..."), refresh=mode == m.MODE_WATCH and not self.state.auto)
 
     def _act(self, action: str) -> None:
         if action in (m.UP, m.DOWN):
             self.state = m.move(self.state, -1 if action == m.UP else 1)
         elif action == m.REFRESH:
-            self._refresh("Refreshing...", refresh=True)
+            self._refresh(_("Refreshing..."), refresh=True)
         elif action == m.SWITCH:
             self._switch()
         elif action == m.TOGGLE_DISABLED:
@@ -136,7 +139,7 @@ class Loop:
 
     def run(self) -> int:
         """Returns 0 when the user quits."""
-        self._refresh("Reading...", refresh=self.state.mode == m.MODE_WATCH)
+        self._refresh(_("Reading..."), refresh=self.state.mode == m.MODE_WATCH)
         while True:
             self._draw()
             key = self.screen.key(max(self.next_at - self.clock(), 0.0))
@@ -147,5 +150,7 @@ class Loop:
             action = m.action_for(self.state, key)
             if action == m.QUIT:
                 return 0
+            if action in _CHANGING and not m.fits(*self.screen.size()):
+                continue  # the table is not on screen: do not change an account the user cannot see
             if action is not None:
                 self._act(action)

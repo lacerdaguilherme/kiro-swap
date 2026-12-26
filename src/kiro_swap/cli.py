@@ -19,7 +19,7 @@ from typing import Callable, Sequence
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
 from . import completion, encryption, i18n, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
 from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, ide_verb, parse, validate
-from .exceptions import ConfigError, KswapError, ValidationError
+from .exceptions import ConfigError, KswapError, TerminalUnavailable, ValidationError
 from .locking import FileLock
 from .idestore import IdeStore
 from .store import UNCLAIMED_CAP, Store
@@ -553,7 +553,8 @@ def _fail(exc: BaseException, args: argparse.Namespace | None, debug: bool) -> i
 
 
 def _run(args: argparse.Namespace) -> int:
-    if args.command is None:
+    implicit_tui = args.command is None
+    if implicit_tui:
         if not sys.stdout.isatty():
             raise UsageError(_("no command given; try '{prog} help'", prog=PROG))
         if not sys.stdin.isatty():
@@ -564,7 +565,12 @@ def _run(args: argparse.Namespace) -> int:
         for number in _store().repair_pending():  # a kswap killed mid-write left a slot ahead of the roster
             _warn(_("repaired account {number}: its saved login had a new registration that sequence.json did not "
                     "know yet", number=number))
-    return HANDLERS[args.command](args)
+    try:
+        return HANDLERS[args.command](args)
+    except TerminalUnavailable:
+        if implicit_tui:  # a terminal that cannot draw it (TERM=dumb, too small, no curses): the help, as before the dashboard
+            return _cmd_help(args)
+        raise
 
 
 def _configured_language() -> str | None:
@@ -577,7 +583,7 @@ def _configured_language() -> str | None:
 
 def _choose_language() -> None:
     """KSWAP_LANG, then `ui.language`, then the locale (i18n.resolve); the setting is read only when the variable does not decide."""
-    configured = None if i18n.normalize(os.environ.get(i18n.ENV_LANG)) else _configured_language()
+    configured = None if i18n.normalize(os.environ.get(i18n.ENV_LANG), strict=True) else _configured_language()
     i18n.use(i18n.resolve(os.environ, configured))
 
 
@@ -598,6 +604,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = None
     _choose_language()
     _plain_streams()
+    if "--json" in raw[:raw.index("--")] if "--" in raw else "--json" in raw:
+        i18n.use(i18n.ENGLISH)  # also for a command line argparse refuses: what a script reads is the same in every language
     try:
         args, translated = parse(raw)
         if args.json:

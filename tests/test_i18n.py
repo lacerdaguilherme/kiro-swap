@@ -32,7 +32,11 @@ def test_a_language_or_locale_name_reads_as_en_pt_br_or_nothing(value, expected)
     ({"KSWAP_LANG": "pt_BR", "LANG": "en_US"}, "en", "pt_BR"),  # the variable beats the setting
     ({"KSWAP_LANG": "en", "LANG": "pt_BR"}, "pt_BR", "en"),
     ({"KSWAP_LANG": "auto", "LANG": "pt_BR"}, None, "pt_BR"),
-    ({"KSWAP_LANG": "klingon", "LANG": "pt_BR"}, None, "en"),  # a language without a catalog reads as English
+    ({"KSWAP_LANG": "klingon", "LANG": "pt_BR"}, None, "pt_BR"),  # not a language kswap knows: as if it were not set
+    ({"KSWAP_LANG": "portugues", "LANG": "en_US"}, "pt_BR", "pt_BR"),  # ... so it does not beat ui.language either
+    ({"KSWAP_LANG": "fr", "LANG": "pt_BR"}, "en", "en"),
+    ({"KSWAP_LANG": "C"}, "pt_BR", "en"),  # C is a choice
+    ({"LANG": "fr_FR"}, None, "en"),  # a locale of another language reads as English
 ])
 def test_the_language_comes_from_the_variable_then_the_setting_then_the_locale(environ, configured, expected):
     assert i18n.resolve(environ, configured) == expected

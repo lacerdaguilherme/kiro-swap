@@ -66,8 +66,13 @@ def test_the_mo_is_deterministic():
 
 
 def test_placeholders_are_compared_by_name_and_spec():
-    assert tool.placeholders("{b} and {a:.1f} {a:.1f}") == [("a", ".1f"), ("a", ".1f"), ("b", "")]
-    assert tool.placeholders("{{literal}} {x!r}") == [("x", "")]
+    assert tool.placeholders("{b} and {a:.1f} {a:.1f}") == [("a", ".1f", ""), ("a", ".1f", ""), ("b", "", "")]
+    assert tool.placeholders("{{literal}} {x!r}") == [("x", "", "r")]
+
+
+def test_a_translation_that_drops_or_changes_the_conversion_is_a_problem(tmp_path):
+    po = GOOD.replace('msgid "with {name}"\nmsgstr "com {name}"', 'msgid "with {name}"\nmsgstr "com {name!r}"')
+    assert any("placeholder" in line for line in problems(tmp_path, po))
 
 
 SOURCE = '''

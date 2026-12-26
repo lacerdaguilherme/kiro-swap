@@ -309,3 +309,38 @@ def test_ctrl_c_is_not_swallowed():
 
     with pytest.raises(KeyboardInterrupt):
         loop.run()
+
+
+# --- a terminal that is too small hides the table: no key may change anything there -----------------------------
+
+
+@pytest.mark.parametrize("key", ["enter", "d", "a"])
+def test_keys_that_change_something_do_nothing_while_the_terminal_is_too_small(key):
+    app = three()
+    loop, screen, _ = make(app, [key, "q"], size=(30, 5))
+
+    loop.run()
+
+    assert app.calls == [("snapshot", False)]  # only the first reading: no switch, no disable, no auto toggle
+    assert not loop.state.auto
+
+
+def test_reading_keys_still_work_while_the_terminal_is_too_small():
+    app = three()
+    loop, _, _ = make(app, ["r", "q"], size=(30, 5))
+
+    loop.run()
+
+    assert app.calls == [("snapshot", False), ("snapshot", True)]
+
+
+def test_the_busy_and_refresh_messages_are_translated():
+    from kiro_swap import i18n
+
+    app = three()
+    loop, screen, _ = make(app, ["r", "q"])
+    i18n.use("pt_BR")
+    loop.run()
+    shown = [frame[-2] for frame in screen.frames]
+    assert any("Lendo..." in line for line in shown) and any("Atualizando..." in line for line in shown)
+    assert not any("Reading..." in line or "Refreshing..." in line for line in shown)

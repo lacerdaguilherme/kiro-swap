@@ -55,6 +55,16 @@ class Terminal:
                     break
         return self.seen.decode(errors="replace")
 
+    def read_idle(self, quiet: float = 0.4, timeout: float = DEADLINE) -> str:
+        """Keep reading until nothing arrives for `quiet` seconds: curses writes one frame in several pieces."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and select.select([self.master], [], [], quiet)[0]:
+            try:
+                self.seen += os.read(self.master, 65536)
+            except OSError:
+                break
+        return self.seen.decode(errors="replace")
+
     def send(self, keys: bytes) -> None:
         os.write(self.master, keys)
 
@@ -100,7 +110,8 @@ def terminal(env):
 def test_the_tui_opens_shows_the_accounts_and_quits_on_q(terminal):
     term = terminal("tui")
 
-    drawn = term.read_until("2310 / 10000")
+    term.read_until("2310 / 10000")
+    drawn = term.read_idle()  # the first row arrives before the rest of the frame (the other rows, the footer)
     term.send(b"q")
 
     assert "a@example.com" in drawn and "b@example.com" in drawn and "2310 / 10000" in drawn and "Enter switch" in drawn

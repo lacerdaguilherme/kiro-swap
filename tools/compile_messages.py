@@ -156,9 +156,9 @@ def marked_messages(source: Path = SOURCE) -> list[Marked]:
     return found
 
 
-def placeholders(text: str) -> list[tuple[str, str]]:
-    """The `{name}` and `{name:spec}` fields of a format string, as sorted (name, spec) pairs."""
-    return sorted((name, spec or "") for _lit, name, spec, _conv in string.Formatter().parse(text) if name is not None)
+def placeholders(text: str) -> list[tuple[str, str, str]]:
+    """The `{name}`, `{name:spec}` and `{name!r}` fields of a format string, as sorted (name, spec, conversion) triples."""
+    return sorted((name, spec or "", conv or "") for _lit, name, spec, conv in string.Formatter().parse(text) if name is not None)
 
 
 # --- checks -------------------------------------------------------------------------------------------------
@@ -170,7 +170,7 @@ def source_problems(marked: list[Marked]) -> list[str]:
     for item in marked:
         if item.params is None:
             continue
-        names = {name for name, _spec in placeholders(item.msgid)}
+        names = {name for name, _spec, _conv in placeholders(item.msgid)}
         if names != set(item.params):
             problems.append(f"{item.where}: placeholders {sorted(names)} but keywords {sorted(item.params)} in {item.msgid!r}")
     return problems

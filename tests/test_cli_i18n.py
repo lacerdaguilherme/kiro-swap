@@ -200,3 +200,22 @@ def test_a_utf8_terminal_is_left_as_it_is(tmp_path, monkeypatch, portuguese):
 
 def test_the_language_is_back_to_english_after_each_test_for_the_next_one():
     assert i18n.current() == "en"
+
+
+def test_with_json_even_an_argparse_refusal_is_in_english(tmp_path, monkeypatch, capsys, portuguese):
+    cli_world(tmp_path, monkeypatch)
+    got = run(capsys, "list", "--json", "--bogus")
+    assert got.code == 2 and "unrecognized arguments" in got.err and "kswap: erro:" not in got.err
+    assert "kswap: erro:" in run(capsys, "list", "--bogus").err  # without --json it stays Portuguese
+
+
+def test_a_json_flag_after_the_double_dash_belongs_to_kiro_cli_and_changes_nothing(tmp_path, monkeypatch, capsys, portuguese):
+    cli_world(tmp_path, monkeypatch)
+    assert "kswap: erro:" in run(capsys, "exec", "--bogus", "--", "--json").err
+
+
+def test_an_unknown_kswap_lang_does_not_beat_the_setting(tmp_path, monkeypatch, capsys):
+    cli_world(tmp_path, monkeypatch)
+    assert run(capsys, "config", "set", "ui.language", "pt_BR").code == 0
+    monkeypatch.setenv("KSWAP_LANG", "xx")
+    assert _says(capsys, "nenhuma conta corresponde")

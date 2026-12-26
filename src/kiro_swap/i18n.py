@@ -40,17 +40,24 @@ def _(msgid: str, **params: object) -> str:
     return text.format(**params) if params else text
 
 
-def normalize(value: str | None) -> str | None:
-    """`en` or `pt_BR` for a language or locale name (`pt_BR.UTF-8`, `pt-br`, `C`, `fr_FR`...); None for auto or nothing."""
+def normalize(value: str | None, *, strict: bool = False) -> str | None:
+    """`en` or `pt_BR` for a language or locale name (`pt_BR.UTF-8`, `pt-br`, `C`, `fr_FR`...); None for auto or nothing.
+
+    A locale of a language kswap has no catalog for (`fr_FR`) reads as English, since the user did choose a locale.
+    With `strict` (KSWAP_LANG, `ui.language`) only pt, en, C and POSIX are a choice: any other word is not one, so it
+    reads as auto and the next source decides, instead of overriding it with English."""
     name = (value or "").strip().split(".")[0].split("@")[0].replace("-", "_")
     if not name or name.lower() == AUTO:
         return None
-    return BRAZILIAN if name.lower().split("_")[0] == "pt" else ENGLISH  # C, POSIX and any other language: English
+    language = name.lower().split("_")[0]
+    if strict and language not in ("pt", "en", "c", "posix"):
+        return None
+    return BRAZILIAN if language == "pt" else ENGLISH  # C, POSIX and any other language: English
 
 
 def resolve(environ: Mapping[str, str], configured: str | None = None) -> str:
     """The language to use: KSWAP_LANG, else the configured one, else the locale variables, else English."""
-    chosen = normalize(environ.get(ENV_LANG)) or normalize(configured)
+    chosen = normalize(environ.get(ENV_LANG), strict=True) or normalize(configured, strict=True)
     if chosen:
         return chosen
     for name in _LOCALE_VARIABLES:

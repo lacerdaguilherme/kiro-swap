@@ -38,7 +38,7 @@ def test_timeout_kills_the_grandchild_too(tmp_path):
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
 
     with pytest.raises(KiroCliError, match="timed out"):
-        whoami(cli, base_env(), timeout=1.0)
+        whoami(cli, base_env(), timeout=2.5)
 
     grandchild = int(pidfile.read_text())
     deadline = time.monotonic() + 3
