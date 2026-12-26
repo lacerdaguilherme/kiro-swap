@@ -685,7 +685,7 @@ def test_help_documents_stdin_import_and_export_full(tmp_path, monkeypatch, caps
     text = run(capsys, "help").out
 
     assert "import '-' reads stdin" in text and "--full" in text
-    assert run(capsys, "export", "x", "--full").code == 0
+    assert run(capsys, "export", str(tmp_path / "out.json"), "--full").code == 0
 
 
 def test_st_006_ac_1_import_a_broken_file_is_exit_one(tmp_path, monkeypatch, capsys):
