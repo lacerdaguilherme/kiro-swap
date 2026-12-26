@@ -16,8 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import vault
+from .crypt import Cipher
 from .exceptions import ConfigError, StoreError, ValidationError
-from .fsutil import atomic_write_json, ensure_dir, read_json
+from .fsutil import atomic_write_json, ensure_dir
 from .idefiles import IdeLogin
 from .models import normalize_alias
 from .store import UNCLAIMED_CAP, UnclaimedStash
@@ -161,9 +163,10 @@ def _login_to_json(login: IdeLogin) -> dict[str, Any]:
     return {"schemaVersion": SCHEMA_VERSION, "savedAt": _now(micro=True), "files": dict(login.files)}
 
 
-def _load_json(path: Path) -> Any:
+def _load_json(path: Path, vault_root: Path) -> Any:
+    """Parsed JSON of a file of the store, opened when it is sealed (`vault_root` holds the key state)."""
     try:
-        return read_json(path)
+        return vault.read_json(path, vault_root)
     except FileNotFoundError:
         raise
     except (OSError, ValueError, ValidationError) as exc:
@@ -173,8 +176,13 @@ def _load_json(path: Path) -> Any:
 class IdeStore:
     """Everything kswap keeps for the IDE, under `root` (paths.ide_root())."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, vault_root: Path | None = None) -> None:
         self.root = Path(root)
+        self.vault_root = Path(vault_root) if vault_root is not None else self.root.parent  # where encryption.json lives
+
+    def cipher(self) -> Cipher | None:
+        """The cipher that seals the IDE logins; None while encryption at rest is off (`kswap encryption`)."""
+        return vault.cipher_for(self.vault_root)
 
     @property
     def backups_dir(self) -> Path:
@@ -190,7 +198,7 @@ class IdeStore:
     def load(self) -> IdeRoster:
         """The roster; an absent file is an empty roster, anything unreadable is StoreError."""
         try:
-            raw = _load_json(self.root / SEQUENCE_NAME)
+            raw = _load_json(self.root / SEQUENCE_NAME, self.vault_root)
         except FileNotFoundError:
             return IdeRoster()
         return _roster_from_json(raw)
@@ -237,7 +245,7 @@ class IdeStore:
     def read_slot(self, account: IdeAccount) -> IdeLogin:
         path = self._slot_path(account.id)
         try:
-            login = _login_from_json(_load_json(path), path.name)
+            login = _login_from_json(_load_json(path, self.vault_root), path.name)
         except FileNotFoundError:
             raise StoreError(f"slot file {path.name} of IDE account {account.number} is missing") from None
         if login.is_empty or (account.proof is not None and login.proof != account.proof):
@@ -248,7 +256,7 @@ class IdeStore:
     def write_slot(self, account_id: str, login: IdeLogin) -> None:
         path = self._slot_path(account_id)
         ensure_dir(path.parent)
-        atomic_write_json(path, _login_to_json(login))
+        vault.write_json(path, _login_to_json(login), self.vault_root)
 
     def delete_slot(self, account_id: str) -> None:
         self._slot_path(account_id).unlink(missing_ok=True)
@@ -263,7 +271,7 @@ class IdeStore:
             if not (path.exists() or path.is_symlink()):
                 break
         ensure_dir(path.parent)
-        atomic_write_json(path, _login_to_json(login))
+        vault.write_json(path, _login_to_json(login), self.vault_root)
         return UnclaimedStash(uid, self._prune_unclaimed())
 
     def _unclaimed_paths(self) -> list[Path]:
@@ -272,7 +280,7 @@ class IdeStore:
         found = []
         for path in folder.glob("*.json") if folder.is_dir() else []:
             try:
-                raw = read_json(path)
+                raw = vault.read_json(path, self.vault_root)
                 saved = raw.get("savedAt", "") if isinstance(raw, dict) else ""
             except (OSError, ValueError, ValidationError):
                 saved = ""
@@ -286,4 +294,6 @@ class IdeStore:
         return tuple(p.stem for p in gone)
 
     def unclaimed_count(self) -> int:
-        return len(self._unclaimed_paths())
+        """Counted by file, so it works without the passphrase."""
+        folder = self.root / UNCLAIMED_DIR
+        return sum(1 for _ in folder.glob("*.json")) if folder.is_dir() else 0

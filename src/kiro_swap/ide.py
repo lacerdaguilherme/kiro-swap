@@ -319,7 +319,7 @@ class _Switch:
 
     def apply(self, wanted: IdeLogin, live: IdeLogin) -> None:
         idefiles.apply_login(self.cache_dir, wanted, live, self.store.backups_dir, keep=self.backups["backups_keep"],
-                             max_age_days=self.backups["backups_max_age_days"])
+                             max_age_days=self.backups["backups_max_age_days"], cipher=self.store.cipher())
 
 
 def _outcome(owner: IdeAccount | None, target: IdeAccount, reason: str, run: _Switch, running: bool) -> IdeSwitchResult:

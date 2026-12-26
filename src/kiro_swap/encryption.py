@@ -26,8 +26,8 @@ from .models import Account
 from .locking import FileLock
 from .store import CREDENTIALS_DIR, LOCK_NAME, UNCLAIMED_DIR, Store
 
-GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS = "credentials", "unclaimed", "backups"
-GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS)
+GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS, GROUP_IDE = "credentials", "unclaimed", "backups", "ide"
+GROUPS = (GROUP_CREDENTIALS, GROUP_UNCLAIMED, GROUP_BACKUPS, GROUP_IDE)
 
 
 @dataclass(frozen=True)
@@ -88,8 +88,22 @@ def _backup_files(root: Path) -> Iterator[tuple[str, Path]]:
                 yield GROUP_BACKUPS, path
 
 
+def _ide_files(root: Path) -> Iterator[tuple[str, Path]]:
+    """The IDE accounts' slots, unclaimed logins and the login files inside each of its backups."""
+    ide = root / "ide"
+    if not ide.is_dir() or ide.is_symlink():
+        return
+    for group in (CREDENTIALS_DIR, UNCLAIMED_DIR):
+        for path in _folder_files(ide, group):
+            yield GROUP_IDE, path
+    backups = ide / GROUP_BACKUPS
+    for folder in sorted(backups.iterdir()) if backups.is_dir() and not backups.is_symlink() else []:
+        if folder.is_dir() and not folder.is_symlink():
+            yield from ((GROUP_IDE, p) for p in sorted(folder.glob("*.json")) if p.is_file() and not p.is_symlink())
+
+
 def _targets(root: Path) -> list[tuple[str, Path]]:
-    return [*_json_files(root), *_backup_files(root)]
+    return [*_json_files(root), *_backup_files(root), *_ide_files(root)]
 
 
 def _is_backup(path: Path) -> bool:

@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from .crypt import Cipher
 from .exceptions import SwitchVerifyError, ValidationError
 from .fsutil import atomic_write_text, ensure_dir
 from .textsafe import is_clean
@@ -282,8 +283,9 @@ def _prune(backup_dir: Path, keep: int, protected: Path, max_age_days: int) -> N
                 shutil.rmtree(folder, ignore_errors=True)
 
 
-def _save_backup(backup_dir: Path, before: Mapping[str, str | None], keep: int, max_age_days: int) -> Path | None:
-    """The login files as they are now, in a private folder of their own; None when there is nothing to save."""
+def _save_backup(backup_dir: Path, before: Mapping[str, str | None], keep: int, max_age_days: int, cipher: Cipher | None = None) -> Path | None:
+    """The login files as they are now, in a private folder of their own (each sealed when `cipher` is given);
+    None when there is nothing to save."""
     existing = {name: text for name, text in before.items() if text is not None}
     if not existing:
         return None
@@ -291,7 +293,7 @@ def _save_backup(backup_dir: Path, before: Mapping[str, str | None], keep: int, 
     folder = backup_dir / f"{stamp}-{secrets.token_hex(2)}"
     ensure_dir(folder)
     for name, text in existing.items():
-        atomic_write_text(folder / name, text)
+        atomic_write_text(folder / name, text if cipher is None else cipher.seal(text.encode("utf-8")))
     _prune(backup_dir, keep, folder, max_age_days)
     return folder
 
@@ -319,7 +321,8 @@ def _verify(cache_dir: Path, writes: Mapping[str, dict], removals: list[str]) ->
 
 
 def apply_login(
-    cache_dir: Path, target: IdeLogin, live: IdeLogin, backup_dir: Path, *, keep: int = BACKUP_FLOOR, max_age_days: int = 0
+    cache_dir: Path, target: IdeLogin, live: IdeLogin, backup_dir: Path, *, keep: int = BACKUP_FLOOR, max_age_days: int = 0,
+    cipher: Cipher | None = None,
 ) -> None:
     """Replace the live login by `target` (a slot's login): back up, write every file atomically (0600), read back.
 
@@ -332,7 +335,7 @@ def apply_login(
     _refuse_symlinks(cache_dir, names)
     ensure_dir(cache_dir)
     before = {name: _current_text(cache_dir / name) for name in names}
-    backup = _save_backup(backup_dir, before, keep, max_age_days)
+    backup = _save_backup(backup_dir, before, keep, max_age_days, cipher)
     try:
         for name, obj in writes.items():
             atomic_write_text(cache_dir / name, _text(obj))
