@@ -269,7 +269,7 @@ def swap_account_rows(
     is left in the file's free pages.
 
     With `backups_cipher` the backup is sealed (built in memory, written as `data-<stamp>.sqlite3.enc`): no plain
-    copy of the database ever reaches the disk.
+    copy of the database reaches the disk, except on Python 3.10 (see `_write_sealed_backup`).
 
     The backup (when `backup_dir` is given) is the whole database (`backups_mode` "full") or only the account
     rows as they were (`"accounts"`); the oldest are pruned beyond `backups_keep` (at least BACKUP_FLOOR stay)
@@ -386,11 +386,24 @@ def _has_serialize() -> bool:
     return hasattr(sqlite3.Connection, "serialize")  # new in Python 3.11
 
 
+def _plain_image_without_serialize(db: Path, path: Path, mode: str, rows: AccountRows) -> bytes:
+    """Python 3.10 cannot serialize a database: build it in a hidden 0600 file next to `path` (a name that is no
+    backup's, so nothing mistakes it for one) and read it back. The file and its journal are removed even on failure."""
+    scratch = path.with_name(f".{path.name}.tmp")
+    try:
+        os.close(os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600))
+        _write_plain_backup(db, scratch, mode, rows)
+        return scratch.read_bytes()
+    finally:
+        for leftover in (scratch, scratch.with_name(scratch.name + "-journal")):
+            leftover.unlink(missing_ok=True)
+
+
 def _write_sealed_backup(db: Path, path: Path, mode: str, rows: AccountRows, cipher: Cipher) -> None:
     """The backup sealed and written over the placeholder `path` (atomic).
 
-    Built in memory; Python 3.10 cannot serialize a database, so there it is built in `path` itself (a
-    0600 file in a 0700 directory) and read back, then replaced by the sealed copy."""
+    Built in memory. Python 3.10 cannot serialize a database, so there a plain copy exists for a moment in a
+    hidden 0600 file in the 0700 backup folder; `kswap encryption` finds and removes one a crash left."""
     if _has_serialize():
         target = sqlite3.connect(":memory:")
         try:
@@ -399,8 +412,7 @@ def _write_sealed_backup(db: Path, path: Path, mode: str, rows: AccountRows, cip
         finally:
             target.close()
     else:
-        _write_plain_backup(db, path, mode, rows)
-        image = path.read_bytes()
+        image = _plain_image_without_serialize(db, path, mode, rows)
     atomic_write_text(path, cipher.seal(image))
 
 

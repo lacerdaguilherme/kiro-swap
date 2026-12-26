@@ -14,6 +14,7 @@ start URLs, no tokens) and the other small files of the data root.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
@@ -85,8 +86,8 @@ def _backup_files(root: Path) -> Iterator[tuple[str, Path]]:
     folder = root / GROUP_BACKUPS
     if folder.is_dir() and not folder.is_symlink():
         for path in sorted(folder.iterdir()):
-            if BACKUP_RE.fullmatch(path.name) and path.is_file() and not path.is_symlink():
-                yield GROUP_BACKUPS, path
+            if BACKUP_RE.fullmatch(path.name) and path.is_file() and not path.is_symlink() and path.stat().st_size > 0:
+                yield GROUP_BACKUPS, path  # an empty one is the placeholder of a backup that was never written
 
 
 def _ide_files(root: Path) -> Iterator[tuple[str, Path]]:
@@ -103,8 +104,44 @@ def _ide_files(root: Path) -> Iterator[tuple[str, Path]]:
             yield from ((GROUP_IDE, p) for p in sorted(folder.glob("*.json")) if p.is_file() and not p.is_symlink())
 
 
+# What a migration or a backup leaves when it is killed: `.<name>.new` (the staged copy of a file), `.<name>.tmp`
+# (the plain database built on Python 3.10) and the journal SQLite keeps beside it.
+_STAGE_RE = re.compile(r"\..+\.(?:new|tmp)(?:-journal|-wal|-shm)?")
+
+
+def _folders(root: Path) -> Iterator[tuple[str, Path]]:
+    """Every folder that holds files of a group, with the group."""
+    ide = root / "ide"
+    yield from ((GROUP_CREDENTIALS, root / CREDENTIALS_DIR), (GROUP_UNCLAIMED, root / UNCLAIMED_DIR), (GROUP_BACKUPS, root / GROUP_BACKUPS),
+                (GROUP_IDE, ide / CREDENTIALS_DIR), (GROUP_IDE, ide / UNCLAIMED_DIR))
+    backups = ide / GROUP_BACKUPS
+    if backups.is_dir() and not backups.is_symlink():
+        yield from ((GROUP_IDE, p) for p in sorted(backups.iterdir()) if p.is_dir() and not p.is_symlink())
+
+
+def _stage_files(root: Path) -> Iterator[tuple[str, Path]]:
+    for group, folder in _folders(root):
+        if folder.is_dir() and not folder.is_symlink():
+            yield from ((group, p) for p in sorted(folder.iterdir()) if _STAGE_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink())
+
+
+def _empty_backups(root: Path) -> Iterator[Path]:
+    folder = root / GROUP_BACKUPS
+    if folder.is_dir() and not folder.is_symlink():
+        yield from (p for p in sorted(folder.iterdir()) if BACKUP_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink() and p.stat().st_size == 0)
+
+
+def _clear_leftovers(root: Path) -> None:
+    """Delete the staged copies and the empty backup placeholders of a killed run (the originals are never touched)."""
+    for path in [*(p for _group, p in _stage_files(root)), *_empty_backups(root)]:
+        path.unlink(missing_ok=True)
+
+
 def _targets(root: Path) -> list[tuple[str, Path]]:
     return [*_json_files(root), *_backup_files(root), *_ide_files(root)]
+
+
+_ENVELOPE_START = b'{"' + crypt.MARKER.encode("ascii") + b'"'
 
 
 def _is_backup(path: Path) -> bool:
@@ -112,9 +149,14 @@ def _is_backup(path: Path) -> bool:
 
 
 def _is_sealed(path: Path) -> bool:
-    """A backup is sealed when its name says so (a plain one is a SQLite file, never read as text); any other file by its content."""
+    """Sealed by what the file holds, never by its name: a crash can leave a plain database under an `.enc` name.
+    A backup is a SQLite file, so only its first bytes are read; any other file is read as text."""
     if _is_backup(path):
-        return path.name.endswith(BACKUP_SEALED_SUFFIX)
+        try:
+            with path.open("rb") as handle:
+                return handle.read(len(_ENVELOPE_START)) == _ENVELOPE_START
+        except OSError:
+            return False
     try:
         return crypt.is_sealed(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError):
@@ -126,6 +168,8 @@ def _counts(root: Path) -> dict[str, Counts]:
     plain: dict[str, int] = {group: 0 for group in GROUPS}
     for group, path in _targets(root):
         (sealed if _is_sealed(path) else plain)[group] += 1
+    for group, _path in _stage_files(root):
+        plain[group] += 1
     return {group: Counts(sealed[group], plain[group]) for group in GROUPS}
 
 
@@ -209,7 +253,7 @@ def _seal(path: Path, cipher: crypt.Cipher) -> bool:
         return False
     data = path.read_bytes()
     sealed = cipher.seal(data).encode("ascii")
-    target = path.with_name(path.name + BACKUP_SEALED_SUFFIX) if _is_backup(path) else path
+    target = path.with_name(path.name + BACKUP_SEALED_SUFFIX) if _is_backup(path) and not path.name.endswith(BACKUP_SEALED_SUFFIX) else path
     _replace_checked(target, sealed, lambda back: cipher.open(back.decode("ascii")) == data)
     if target != path:
         path.unlink()
@@ -228,20 +272,44 @@ def _open(path: Path, cipher: crypt.Cipher) -> bool:
     return True
 
 
-def _convert_all(root: Path, convert: Callable[[Path, crypt.Cipher], bool], cipher: crypt.Cipher) -> tuple[int, int]:
-    """Apply `convert` to every target; (converted, already in the target form). A failure says how far it got."""
+QUARANTINE_DIR = "quarantine"
+
+
+def _quarantine(root: Path, path: Path, reason: str) -> str:
+    """Move a file that cannot be opened out of the way, untouched, and say where it went."""
+    folder = ensure_dir(root / QUARANTINE_DIR)
+    stem = f"{path.parent.name}-{path.name}"
+    target = folder / stem
+    for n in range(1, 1000):
+        if not target.exists():
+            break
+        target = folder / f"{stem}.{n}"
+    os.replace(path, target)
+    return _("{name} cannot be opened ({reason}); it was moved to {where} and nothing was deleted", name=path.name, reason=reason, where=target)
+
+
+def _convert_all(root: Path, convert: Callable[[Path, crypt.Cipher], bool], cipher: crypt.Cipher,
+                 *, quarantine: bool = False) -> tuple[int, int, tuple[str, ...]]:
+    """Apply `convert` to every target; (converted, already in the target form, notes). A failure says how far it got.
+
+    With `quarantine`, a file that cannot be opened with the right key (damaged, or sealed under another key) is
+    moved to `quarantine/` and said, so that it does not stop the others and the state file can finally go."""
     done = skipped = 0
+    notes: list[str] = []
     for _kind, path in _targets(root):
         try:
             converted = convert(path, cipher)
-        except (OSError, EncryptionError) as exc:
-            reason = exc if isinstance(exc, EncryptionError) else (exc.strerror or type(exc).__name__)
+        except (OSError, EncryptionError, ValueError) as exc:
+            reason = exc.strerror or type(exc).__name__ if isinstance(exc, OSError) else str(exc) if isinstance(exc, EncryptionError) else type(exc).__name__
+            if quarantine and not isinstance(exc, OSError):
+                notes.append(_quarantine(root, path, reason))
+                continue
             raise EncryptionError(
                 _("stopped at {name} after {done} file(s): {reason}. No login was lost: every file is still "
                   "readable. Run the command again to finish, or `kswap encryption disable` to go back", name=path.name, done=done, reason=reason)
             ) from None
         done, skipped = done + converted, skipped + (not converted)
-    return done, skipped
+    return done, skipped, tuple(notes)
 
 
 # --- enable and disable --------------------------------------------------------------------------
@@ -269,6 +337,9 @@ def _start(root: Path, environ: Mapping[str, str] | None) -> tuple[crypt.Cipher,
         if found is None:
             raise EncryptionKeyMissing(_("encryption is already on and no passphrase is available: {key_hint}", key_hint=vault.key_hint()))
         return vault.unlock(state, found), found.source, False
+    if any(_is_sealed(path) for _group, path in _targets(root)):  # the state is written before the first file is sealed
+        raise EncryptionError(_("some files are already sealed but encryption.json is gone: restore encryption.json from a "
+                                "copy (a new key would shut those files for good)"))
     passphrase, new_key = _choose_passphrase(environ)
     state, cipher = vault.new_state(passphrase.value)
     vault.write_state(root, state)
@@ -285,8 +356,9 @@ def enable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
     crypt.require_backend()
     ensure_dir(root)
     with FileLock(root / LOCK_NAME):
+        _clear_leftovers(root)
         cipher, source, new_key = _start(root, environ)
-        done, skipped = _convert_all(root, _seal, cipher)
+        done, skipped, _notes = _convert_all(root, _seal, cipher)
     scrubbed, notes = _scrub_profiles(root)  # outside the lock: the write-back takes it itself
     return Change(True, done, skipped, source, new_key, _counts(root), scrubbed, notes)
 
@@ -302,9 +374,10 @@ def disable(root: Path, environ: Mapping[str, str] | None = None) -> Change:
     crypt.require_backend()
     with FileLock(root / LOCK_NAME):
         cipher = vault.unlock(state, found)
-        done, skipped = _convert_all(root, _open, cipher)
-        vault.state_path(root).unlink()
-        return Change(False, done, skipped, found.source, False, _counts(root))
+        _clear_leftovers(root)
+        done, skipped, notes = _convert_all(root, _open, cipher, quarantine=True)
+        vault.state_path(root).unlink(missing_ok=True)
+        return Change(False, done, skipped, found.source, False, _counts(root), notes=notes)
 
 
 # --- text and JSON ---------------------------------------------------------------------------------

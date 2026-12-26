@@ -2272,3 +2272,11 @@ msgstr "não foi possível achar a sua pasta pessoal; defina HOME (ou KSWAP_HOME
 #: transfer.py
 msgid "field 'email' may only contain letters, digits and '@', '.', '_', '+', '-'"
 msgstr "o campo 'email' só pode ter letras, dígitos e '@', '.', '_', '+', '-'"
+
+#: encryption.py
+msgid "{name} cannot be opened ({reason}); it was moved to {where} and nothing was deleted"
+msgstr "{name} não pôde ser aberto ({reason}); foi movido para {where} e nada foi apagado"
+
+#: encryption.py
+msgid "some files are already sealed but encryption.json is gone: restore encryption.json from a copy (a new key would shut those files for good)"
+msgstr "alguns arquivos já estão selados, mas o encryption.json sumiu: restaure o encryption.json de uma cópia (uma chave nova fecharia esses arquivos para sempre)"
