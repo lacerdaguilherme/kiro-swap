@@ -173,7 +173,17 @@ def check_writable(db: Path) -> None:
 def _connect_rw(db: Path) -> sqlite3.Connection:
     """Open for writing without ever creating the file; transactions are explicit."""
     uri = "file:" + urllib.parse.quote(str(db)) + "?mode=rw"
-    return sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+    conn = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+    # A deleted login must not stay in a free page: many Python builds (uv, pipx, python-build-standalone) default to 0.
+    conn.execute("PRAGMA secure_delete=ON")
+    return conn
+
+
+def _compact(conn: sqlite3.Connection) -> None:
+    """Rebuild the file so that no free page keeps an old login, and empty the write-ahead log if there is one."""
+    conn.execute("VACUUM")
+    if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal":
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def _replace_rows(conn: sqlite3.Connection, rows: AccountRows) -> None:
@@ -251,8 +261,12 @@ def swap_account_rows(
     backups_mode: str = "full",
     backups_max_age_days: int = 0,
     backups_cipher: Cipher | None = None,
+    scrub: bool = False,
 ) -> SwapResult:
     """Replace the account rows in one BEGIN IMMEDIATE transaction.
+
+    With `scrub`, a change is followed by a VACUUM (and a checkpoint of the write-ahead log), so no old login
+    is left in the file's free pages.
 
     With `backups_cipher` the backup is sealed (built in memory, written as `data-<stamp>.sqlite3.enc`): no plain
     copy of the database ever reaches the disk.
@@ -274,7 +288,10 @@ def swap_account_rows(
     except sqlite3.Error as exc:
         raise DbError(_("cannot open the kiro-cli database {db} for writing: {exc}", db=db, exc=exc)) from exc
     try:
-        return _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days, backups_cipher)
+        result = _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days, backups_cipher)
+        if scrub and result.changed:
+            _compact(conn)
+        return result
     except sqlite3.Error as exc:
         raise DbError(_("kiro-cli database {db}: {exc}", db=db, exc=exc)) from exc
     finally:

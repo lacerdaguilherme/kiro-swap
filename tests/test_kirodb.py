@@ -717,3 +717,35 @@ def test_st_002_ac_3_a_noop_swap_still_refuses_a_database_replaced_by_a_symlink(
 
     with pytest.raises(SymlinkedDatabase):
         kirodb.swap_account_rows(db, decide)
+
+
+def test_a_write_connection_overwrites_what_it_deletes(tmp_path):
+    db = make_db(tmp_path / "data.sqlite3")
+    conn = kirodb._connect_rw(db)
+    try:
+        assert conn.execute("PRAGMA secure_delete").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_a_scrub_swap_leaves_no_old_login_bytes_in_the_file_even_when_the_database_does_not_overwrite(tmp_path):
+    rows = sample_rows("scrub")
+    db = make_db(tmp_path / "data.sqlite3", rows)
+    with sqlite3.connect(db) as conn:  # a database as kiro-cli keeps it: free pages are not overwritten
+        conn.execute("PRAGMA secure_delete=OFF")
+        conn.execute("UPDATE auth_kv SET value = value || 'x'")
+    marker = b"FAKE-REFRESH-scrub"
+    assert marker in db.read_bytes()
+    kirodb.swap_account_rows(db, lambda current: AccountRows(), scrub=True)
+    assert marker not in b"".join(f.read_bytes() for f in tmp_path.glob("data.sqlite3*"))
+    assert kirodb.read_account_rows(db).auth_kv == {}
+
+
+def test_a_scrub_swap_also_empties_the_write_ahead_log(tmp_path):
+    db = make_db(tmp_path / "data.sqlite3", sample_rows("wal"))
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA journal_mode=wal")
+    kirodb.swap_account_rows(db, lambda current: AccountRows(), scrub=True)
+    assert b"FAKE-REFRESH-wal" not in b"".join(f.read_bytes() for f in tmp_path.glob("data.sqlite3*"))
+    wal = tmp_path / "data.sqlite3-wal"
+    assert not wal.exists() or wal.stat().st_size == 0

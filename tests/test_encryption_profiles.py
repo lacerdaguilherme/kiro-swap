@@ -48,6 +48,16 @@ def test_the_refreshed_token_reaches_the_sealed_slot_before_the_profile_is_empti
     assert profile_rows(world, 2).auth_kv == {}
 
 
+def test_the_scrub_leaves_no_token_bytes_in_the_profile_database_file(world):
+    encryption.enable(world.root)
+    go(world, 2, "chat")
+    account = world.store.load().accounts[2]
+    base = runs.profile_dir(account) / "xdg" / "kiro-cli"
+    leftovers = b"".join(f.read_bytes() for f in base.glob("data.sqlite3*"))
+    assert profile_rows(world, 2).auth_kv == {}
+    assert b"FAKE-ACCESS-b" not in leftovers and b"FAKE-REFRESH-b" not in leftovers
+
+
 def test_a_run_with_encryption_off_keeps_the_profile_as_before(world):
     go(world, 2, "chat")
     assert profile_rows(world, 2).auth_kv != {}

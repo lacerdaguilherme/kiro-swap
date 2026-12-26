@@ -349,7 +349,7 @@ def scrub_profile(store: Store, account: Account) -> list[str]:
     if store.cipher() is None:
         return []
     try:
-        kirodb.swap_account_rows(_profile_db(account), lambda rows: AccountRows() if rows.auth_kv else None)
+        kirodb.swap_account_rows(_profile_db(account), lambda rows: AccountRows() if rows.auth_kv else None, scrub=True)
     except KswapError as exc:
         return [_("the login stays in plain text in the profile of {label}: {exc}", label=_label(account), exc=exc)]
     return []
