@@ -1342,3 +1342,10 @@ def test_st_006_ac_5_module_entry_point_exits_with_the_code_of_main(tmp_path):
 
     assert done.returncode == 0 and done.stdout == f"kswap {__version__}\n"
     assert bad.returncode == 2
+
+
+def test_the_help_has_no_color_codes_even_when_the_python_would_add_them(monkeypatch):
+    """Python 3.14 colors argparse's help on a terminal (FORCE_COLOR); kswap's help is plain text."""
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert "\x1b" not in cliparse.build_parser().format_help()

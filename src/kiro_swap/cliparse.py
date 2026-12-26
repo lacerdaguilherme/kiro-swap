@@ -8,10 +8,12 @@ does not belong to the command. Nothing here runs a command: `cli` dispatches.
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
 PROG = "kswap"
+_PLAIN_HELP: dict[str, bool] = {"color": False} if sys.version_info >= (3, 14) else {}  # 3.14 colors its help on a terminal
 
 
 class UsageError(Exception):
@@ -149,7 +151,7 @@ _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license
 
 def build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog=PROG, usage=f"{PROG} [--debug] COMMAND [ARGS] [OPTIONS]", epilog=_HELP_COMMANDS,
-                     formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False, allow_abbrev=False)
+                     formatter_class=argparse.RawDescriptionHelpFormatter, add_help=False, allow_abbrev=False, **_PLAIN_HELP)
     parser.add_argument("command", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("operands", nargs="*", help=argparse.SUPPRESS)
     parser.add_argument("-h", "--help", action="store_true", help="show this help")
