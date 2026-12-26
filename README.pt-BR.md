@@ -105,9 +105,9 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `map [CONTA [CAMINHO]]`, `unmap [CAMINHO]` | **Experimental.** Escolhe a conta que o `run` usa num diretório (sem argumento: lista) |
 | `swap A B`, `move CONTA N` | Renumera as contas |
 | `config` | `list`, `get`, `set`, `unset`, `path` para `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `autoswitch.threshold` |
-| `export` / `import` | Leva contas entre máquinas |
+| `export` / `import` | Leva contas entre máquinas. `import --force` guarda uma cópia de cada login sobrescrito em `unclaimed` (no máximo 5); recusa se isso apagasse cópias mais antigas, a menos que você use `--prune-unclaimed` |
 | `unclaimed` | Logins que nenhuma conta possuía quando foram substituídos (`--purge ID`) |
-| `purge` | Apaga tudo que o kswap guarda (o login do kiro-cli fica) |
+| `purge` | Apaga tudo que o kswap guarda (o login do kiro-cli fica); recusa um `KSWAP_HOME` que não é seu |
 | `upgrade` | Atualiza com a ferramenta que instalou |
 
 `CONTA` é número, alias ou e-mail. As grafias do cswap `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` e `--remove-account N` também funcionam.
@@ -177,7 +177,7 @@ Pull requests são bem-vindos. Escreva primeiro um teste que falha, mantenha a s
 
 - Testado com contas AWS IAM Identity Center. Logins Google, GitHub e external-IdP têm prova de dono mais fraca e não foram testados.
 - A troca não reinicia um kiro-cli em execução. Se um `kiro-cli acp` aberto relê o token depois da troca não foi medido; o `kswap switch` avisa com os PIDs.
-- Uma queda de energia entre salvar o slot e salvar o `sequence.json`, quando a impressão digital do login muda, deixa os dois em desacordo (nada se perde; o erro manda rodar `kswap add` ou `kswap login N`).
+- Uma queda de energia entre salvar o slot e salvar o `sequence.json`, quando a impressão digital do login muda, deixa os dois em desacordo por um instante: o kswap grava antes uma nota em `pending/` e o próximo comando (qualquer um, menos `help` e `upgrade`) acerta o `sequence.json` e avisa no stderr. Nada se perde.
 - O `auto` lê o crédito da conta ativa e conta o reset no início do dia `resets_on`, em UTC; que o crédito volte mesmo nesse momento é [A MEDIR]. Ele não reinicia um kiro-cli em execução.
 - Ainda não implementados: `tui`, `watch`, `export --full`, `import -`. Kiro IDE e Kiro Crew estão planejados. Lista completa: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 

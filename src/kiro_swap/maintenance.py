@@ -26,7 +26,7 @@ PROBE_TIMEOUT = 30
 # before the slots it names, the backups last. `profiles` holds a copy of the login of every account that
 # `kswap run` used. `.lock` stays: another kswap may hold it.
 PURGE_TARGETS: tuple[str, ...] = (
-    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "cache", "scratch", "settings.json", "backups",
+    "sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "cache", "scratch", "settings.json", "backups",
 )
 
 
@@ -63,6 +63,12 @@ def _refuse_if_it_holds_the_kiro_database(targets: list[Path]) -> None:
             raise ValidationError(f"refusing to purge: the kiro-cli database {db} is inside {target}")
 
 
+def _refuse_a_root_of_another_user(root: Path) -> None:
+    """KSWAP_HOME may point at a shared or foreign folder: purge deletes only what the current user owns the folder of."""
+    if root.exists() and root.stat().st_uid != os.getuid():
+        raise ValidationError(f"refusing to purge: {root} is not owned by you (KSWAP_HOME points at another user's folder); nothing was removed")
+
+
 def _refuse_if_a_run_is_in_progress() -> None:
     """A run's profile is in use and its lock file must outlive it: purge waits for the run to end."""
     pids = runs.runs_in_progress()
@@ -88,6 +94,7 @@ def purge_all(
     """Delete kswap's own data. Without `yes`, `confirm(message)` must say True; with neither, ValidationError."""
     if not yes and confirm is None:
         raise ValidationError("purge needs a confirmation: pass --yes when there is no terminal to ask on")
+    _refuse_a_root_of_another_user(store.root)
     targets = _present(store.root)
     if not targets:
         return PurgeSummary(())

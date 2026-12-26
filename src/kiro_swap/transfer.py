@@ -23,7 +23,7 @@ from .fsutil import atomic_write_text
 from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, normalize_alias, normalize_priority, normalize_threshold
-from .store import Roster, Store, UnclaimedStash
+from .store import UNCLAIMED_CAP, Roster, Store
 from .textsafe import is_clean
 from .usage import parse_timestamp
 
@@ -235,11 +235,18 @@ def _read_text(src: Path) -> str:
 
 def _read_file(src: Path) -> list[_Incoming]:
     try:
-        raw = json.loads(_read_text(src))
+        text = _read_text(src)
     except (OSError, UnicodeDecodeError) as exc:
         raise ValidationError(f"cannot read {src}: {getattr(exc, 'strerror', None) or 'unreadable'}") from exc
+    return _parse(text, str(src))
+
+
+def _parse(text: str, label: str) -> list[_Incoming]:
+    """The accounts of an export's text, all validated; `label` names the source in messages."""
+    try:
+        raw = json.loads(text)
     except ValueError as exc:
-        raise ValidationError(f"{src} is not valid JSON: {exc}") from exc
+        raise ValidationError(f"{label} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise ValidationError("the file must hold a JSON object")
     version = raw.get("schemaVersion")
@@ -308,35 +315,52 @@ def _apply(store: Store, roster: Roster, items: list[_Incoming], force: bool) ->
     return roster, slots, ImportSummary(tuple(added), tuple(updated), tuple(skipped))
 
 
-def import_accounts(store: Store, src: Path, *, force: bool = False) -> ImportSummary:
-    """Add the accounts of an export file. The file is validated completely first; any
-    problem raises ValidationError and nothing is written.
+def import_accounts(store: Store, src: Path | None, *, force: bool = False, prune_unclaimed: bool = False,
+                    text: str | None = None) -> ImportSummary:
+    """Add the accounts of an export file (`text` is the file's text when it was read already, as `import -` does).
+    The file is validated completely first; any problem raises ValidationError and nothing is written.
 
     Order under the lock: a copy of every login `force` is about to replace goes to unclaimed/, then
     the slot files, then the roster. A crash before the roster is saved leaves new accounts as
     unreferenced slot files (harmless), but for `force` it can leave a replaced slot whose fingerprint
-    no longer matches the roster: that account fails to read (StoreError) until the same
-    `kswap import --force FILE` is run again, or `kswap add` / `kswap login` saves it. Nothing is lost:
-    the replaced login is in unclaimed/ (at most UNCLAIMED_CAP are kept, oldest dropped first: the
-    ids of the dropped ones come back in `pruned`, those still on disk in `kept`)."""
-    items = _read_file(Path(src))
+    no longer matches the roster: a note in `pending/` makes the next kswap command bring the roster in line
+    (`Store.repair_pending`). Nothing is lost: the replaced login is in unclaimed/. Only UNCLAIMED_CAP are
+    kept, so a `force` that would have to delete older ones is refused (ValidationError, nothing written)
+    unless `prune_unclaimed`: the ids of the dropped ones then come back in `pruned`, those still on disk in `kept`."""
+    items = _parse(text, "the input") if text is not None else _read_file(Path(src))
     with FileLock(paths.lock_file()):
         before = store.load()
         roster, slots, summary = _apply(store, before, items, force)
-        stashes = [_keep_a_copy(store, before.accounts[n], slots[before.accounts[n].id]) for n in summary.updated]
+        copies = {n: old for n in summary.updated if (old := _login_to_keep(store, before.accounts[n], slots[before.accounts[n].id])) is not None}
+        _refuse_silent_pruning(store, len(copies), prune_unclaimed)
+        stashes = [store.stash_unclaimed_report(old) for old in copies.values()]
+        ahead = [before.accounts[n].id for n in summary.updated if before.accounts[n].fingerprint != slots[before.accounts[n].id].fingerprint]
+        for slot_id in ahead:  # a kill between the slots and the roster is made good by the next command
+            store.mark_pending(slot_id, slots[slot_id].fingerprint)
         for slot_id, rows in slots.items():
             store.write_slot(slot_id, rows)
         if slots:
             store.save(roster)
-    pruned = tuple(gone for stash in stashes if stash for gone in stash.pruned)
-    kept = tuple(stash.id for stash in stashes if stash and stash.id not in pruned)
+        for slot_id in ahead:
+            store.clear_pending(slot_id)
+    pruned = tuple(gone for stash in stashes for gone in stash.pruned)
+    kept = tuple(stash.id for stash in stashes if stash.id not in pruned)
     return replace(summary, kept=kept, pruned=pruned)
 
 
-def _keep_a_copy(store: Store, acct: Account, incoming: AccountRows) -> UnclaimedStash | None:
-    """Stash the login `incoming` will replace, unless it is the same login or the slot is unreadable."""
+def _refuse_silent_pruning(store: Store, new_copies: int, allowed: bool) -> None:
+    overflow = store.unclaimed_count() + new_copies - UNCLAIMED_CAP
+    if overflow > 0 and not allowed:
+        raise ValidationError(
+            f"--force would delete {overflow} older unclaimed login(s) to keep {UNCLAIMED_CAP} (each overwritten slot keeps a copy there); "
+            "free some with `kswap unclaimed --purge ID`, or add --prune-unclaimed to let the oldest go; nothing was imported"
+        )
+
+
+def _login_to_keep(store: Store, acct: Account, incoming: AccountRows) -> AccountRows | None:
+    """The login `incoming` will replace, when a copy of it must be kept: not when it is the same login or the slot is unreadable."""
     try:
         old = store.read_slot(acct)
     except StoreError:
         return None  # nothing readable to keep: that slot is exactly what a forced import repairs
-    return store.stash_unclaimed_report(old) if old != incoming else None
+    return old if old != incoming else None

@@ -12,7 +12,7 @@ from kiro_swap.exceptions import ConfigError, LockTimeout, ValidationError
 from kiro_swap.locking import FileLock
 from kiro_swap.store import Store
 
-PURGED = ("sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "backups", "cache", "scratch", "settings.json")
+PURGED = ("sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "backups", "cache", "scratch", "settings.json")
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +34,7 @@ def full(tmp_path):
     """A store with every kswap-owned path present, plus a stranger file."""
     st = make_store(tmp_path / "root", 2)
     st.stash_unclaimed(make_rows("orphan"))
-    for name in ("backups", "cache", "scratch"):
+    for name in ("backups", "cache", "scratch", "pending"):
         (st.root / name).mkdir()
         (st.root / name / "f.bin").write_text("x")
     (st.root / "settings.json").write_text("{}")
@@ -267,3 +267,19 @@ def test_st_007_ac_4_run_upgrade_really_invokes_only_the_fake_tool(tmp_path):
     fake_tool(bin_dir, "pipx", stdout="kiro-swap 0.1.0\n")
     assert maintenance.run_upgrade(_env(bin_dir)) == 0
     assert tool_calls(bin_dir, "pipx") == [["list", "--short"], ["upgrade", "kiro-swap"]]
+
+
+# --- purge refuses a data root that is not the current user's -------------------------------------------
+
+
+def test_purge_refuses_a_root_owned_by_another_user(full, kiro_db, monkeypatch):
+    monkeypatch.setattr(maintenance.os, "getuid", lambda: full.root.stat().st_uid + 1)
+
+    with pytest.raises(ValidationError, match="not owned by you"):
+        maintenance.purge_all(full, yes=True, confirm=None)
+
+    assert (full.root / "sequence.json").exists() and (full.root / "notes.txt").exists()
+
+
+def test_purge_of_a_root_that_does_not_exist_is_still_a_noop(tmp_path, kiro_db):
+    assert maintenance.purge_all(Store(tmp_path / "never-made"), yes=True, confirm=None).removed == ()

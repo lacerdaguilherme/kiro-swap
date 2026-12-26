@@ -105,9 +105,9 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
 | `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `autoswitch.threshold` |
-| `export` / `import` | Move accounts between machines |
+| `export` / `import` | Move accounts between machines. `import --force` keeps a copy of each overwritten login in `unclaimed` (at most 5); it refuses when that would delete older copies, unless you add `--prune-unclaimed` |
 | `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
-| `purge` | Delete everything kswap stores (the kiro-cli login stays) |
+| `purge` | Delete everything kswap stores (the kiro-cli login stays); refuses a `KSWAP_HOME` that is not owned by you |
 | `upgrade` | Upgrade with the tool that installed it |
 
 `ACCOUNT` is a number, an alias or an e-mail. The cswap spellings `--list`, `--status`, `--switch`, `--switch-to N`, `--add-account`, `--login` and `--remove-account N` also work.
@@ -177,7 +177,7 @@ Pull requests are welcome. Write a test that fails first, keep the suite green, 
 
 - Tested with AWS IAM Identity Center accounts. Google, GitHub and external-IdP logins have a weaker ownership proof and were not tested.
 - Switching does not restart a running kiro-cli. Whether a running `kiro-cli acp` re-reads the token after a switch was not measured; `kswap switch` warns with the PIDs.
-- A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing (nothing is lost; the error tells you to run `kswap add` or `kswap login N`).
+- A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing for a moment: kswap writes a note in `pending/` first, and the next command (any command except `help` and `upgrade`) brings `sequence.json` in line and says so on stderr. Nothing is lost.
 - `auto` reads the credit of the active account and counts the reset at the start of the `resets_on` day in UTC; that the credit really resets then is [A MEDIR]. It does not restart a running kiro-cli.
 - Not implemented yet: `tui`, `watch`, `export --full`, `import -`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
