@@ -28,3 +28,32 @@ jobs:
           persist-credentials: false
       - run: pip install pytest pytest-cov
       - run: python -m pytest --cov=src/kiro_swap --cov-fail-under=95
+  # The distribution's own Python and libraries, to catch what a uv-managed build hides.
+  distro:
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:bookworm
+            setup: apt-get update && apt-get install -y python3 python3-venv
+          - image: debian:trixie
+            setup: apt-get update && apt-get install -y python3 python3-venv
+          - image: ubuntu:22.04
+            setup: apt-get update && apt-get install -y python3 python3-venv
+          - image: fedora:latest
+            setup: dnf install -y python3
+          - image: rockylinux:9
+            setup: dnf install -y python3.12 && ln -sf /usr/bin/python3.12 /usr/local/bin/python3
+          - image: opensuse/tumbleweed
+            setup: zypper --non-interactive install python3 python3-curses
+          - image: archlinux:latest
+            setup: pacman -Sy --noconfirm python
+    steps:
+      - run: ${{ matrix.setup }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install pytest pytest-cov
+      - run: /tmp/venv/bin/python -m pytest --cov=src/kiro_swap --cov-fail-under=95
