@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from . import settings
-from .cliparse import COMPLETION_ACCOUNTS, COMPLETION_SHELLS, OPERANDS, PROG, RULES, SUBCOMMAND_ALIASES, build_parser
+from .cliparse import COMPLETION_ACCOUNTS, COMPLETION_SHELLS, IDE_ARGUMENTS, OPERANDS, PROG, RULES, SUBCOMMAND_ALIASES, build_parser
 from .exceptions import KswapError, ValidationError
 from .store import Store
 
@@ -28,6 +28,7 @@ GLOBAL_FLAGS = ("--debug", "--help", "--version")
 FIXED_VALUES: Mapping[str, tuple[str, ...]] = {"--social": ("google", "github"), "--license": ("free", "pro")}
 PATH_POSITIONS: Mapping[str, tuple[int, ...]] = {"export": (0,), "import": (0,), "map": (1,), "unmap": (0,)}
 CONFIG_ACTIONS = ("list", "get", "set", "unset", "path")
+IDE_VERBS = tuple(IDE_ARGUMENTS)  # `kswap ide VERB`: the verbs are completed, the IDE accounts are not
 _SAFE_HELP = re.compile(r"[^A-Za-z0-9 ,.%()/=-]")
 
 
@@ -180,6 +181,8 @@ _{PROG}() {{
     esac
   elif [[ "$cmd" == completion ]]; then
     COMPREPLY=($(compgen -W "{" ".join(SHELLS)}" -- "$cur"))
+  elif [[ "$cmd" == ide ]]; then
+    (( pos == 0 )) && COMPREPLY=($(compgen -W "{" ".join(IDE_VERBS)}" -- "$cur"))
   elif _{PROG}_is_account_position "$cmd" "$pos"; then
     COMPREPLY=($(compgen -W "$(_{PROG}_accounts)" -- "$cur"))
   elif _{PROG}_is_path_position "$cmd" "$pos"; then
@@ -214,6 +217,8 @@ def _zsh_command(model: Model, command: str) -> str:
         positions += [f"'1:action:({' '.join(CONFIG_ACTIONS)})'", f"'2:key:({' '.join(model.config_keys)})'"]
     if command == "completion":
         positions.append(f"'1:shell:({' '.join(SHELLS)})'")
+    if command == "ide":
+        positions.append(f"'1:verb:({' '.join(IDE_VERBS)})'")
     body = " \\\n          ".join([*specs, *positions])
     return f"    {command}) _arguments {body};;"
 
@@ -281,6 +286,7 @@ def render_fish(model: Model) -> str:
             lines.append(f"complete -c {PROG} -n '__fish_seen_subcommand_from {command}' -F")
     lines.append(f"complete -c {PROG} -n '__fish_seen_subcommand_from config' -a '{' '.join(CONFIG_ACTIONS)} {' '.join(model.config_keys)}'")
     lines.append(f"complete -c {PROG} -n '__fish_seen_subcommand_from completion' -a '{' '.join(SHELLS)}'")
+    lines.append(f"complete -c {PROG} -n '__fish_seen_subcommand_from ide' -a '{' '.join(IDE_VERBS)}'")
     return "\n".join(lines) + "\n"
 
 

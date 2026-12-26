@@ -120,6 +120,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `tui`, `watch` | Terminal dashboard (curses): `tui` lists accounts and switches, `watch` is a live read-only panel. `--interval S` (default 30), `--auto`. `kswap` alone on a terminal opens `tui` |
 | `completion bash\|zsh\|fish` | Print a shell completion script |
 | `exec -- ARGS` | Run kiro-cli on the live login; on `UsageLimitReachedError` switch (`--strategy best\|next-available`) and run the same ARGS again, once per account left |
+| `ide list\|status\|add\|switch\|remove` | **Experimental.** The Kiro IDE accounts, a roster of their own: see [Experimental: the Kiro IDE](#experimental-the-kiro-ide-kswap-ide) |
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
@@ -154,6 +155,34 @@ What was **not** proven without a real account, all **[A MEDIR]**:
 - `HOME` stays the user's, so `~/.kiro` (settings, agents, sessions) and kiro-cli's 88 MB search model under `~/.semantic_search` are **shared** by every profile; that they are safe to share was not tested.
 - A kiro-cli started by `run` shows up as a running kiro-cli in `switch` warnings; how kiro-cli behaves when two of them share a profile is not measured, which is why a second `run` of an account is refused.
 
+## Experimental: the Kiro IDE (`kswap ide`)
+
+> **Experimental, and not tested with a real switch in the IDE.** It was written from the files the IDE leaves on Linux and is covered by automated tests that use a fake folder; nobody has yet logged in to a real Kiro IDE, run `kswap ide switch` and used the IDE afterwards. Use it with the IDE closed, and expect to find problems.
+
+The Kiro IDE signs in on its own, apart from kiro-cli, so it has its own accounts here: `kswap ide list`, `status`, `add`, `switch [ACCOUNT]` and `remove ACCOUNT` (`ls` and `rm` also work). The roster is separate from the kiro-cli one (its own numbers and aliases; `kswap list` does not show it), but the rules are the same: `ACCOUNT` is a number or an alias (there is no e-mail in the IDE's files), `ide add --alias NAME` names an account, `--slot N` picks its number (asking before it overwrites another one), `--yes` skips the question, `ide remove` of the login the IDE is using now needs `--force-active`, `--json` works on `list`, `status` and `switch`, and `ide switch` with no account rotates to the next one.
+
+```bash
+# in the IDE: sign in as the first account, then
+kswap ide add --alias work
+# sign in again as the other account (the IDE replaces its files), then
+kswap ide add --alias personal
+kswap ide switch work        # or: kswap ide switch   (the next one)
+kswap ide status             # the live IDE login, its account, whether the IDE runs
+```
+
+What it touches. The IDE keeps its login in `~/.aws/sso/cache`, a folder that other AWS tools share. kswap reads and writes only these files there, and never any other `*.json`: `kiro-auth-token.json`, `kiro-connection.json`, the registration file `<clientIdHash>.json` that the token names, and the same for the `-code` variants (`kiro-auth-token-code.json`, `kiro-connection-code.json`), which are treated as a second login of the same account. A saved account is a copy of those files in `~/.local/share/kiro-swap/ide/`.
+
+How a switch works, in the order of the kiro-cli switch:
+
+1. **Who owns the live login.** The IDE renews its token by itself, so the live files are newer than the saved ones. The owner is the account with the same proof: **start URL plus client id hash** (from `kiro-connection.json` and the token). A Google or GitHub login has no client registration, so it has no proof: it belongs to an account only while that account's slot holds the very same refresh token. Two accounts with the same proof prove nothing, so nobody owns the login. Nothing is guessed.
+2. **Save it back.** The live login is written to its owner's slot first, unless it is older than the slot, unreadable or incomplete; then it is kept in `ide/unclaimed/` (at most 5, oldest dropped) instead of being lost, and a warning says so. A live login that no account owns is **not** overwritten: `ide switch` says so and changes nothing, and `--force` keeps it in `ide/unclaimed/` and switches (an unclaimed file has the same shape as a slot; there is no command to list or restore it yet).
+3. **Replace the files.** They are backed up first (`ide/backups/`, the newest 5 at least, `backups.keep` and `backups.maxAgeDays` apply), written one by one through a temporary file with mode 0600, and read back; if anything fails, every file goes back as it was. A symlink in the way (the folder or one of the files) is refused. A login file of a variant the target does not have is removed; registration files and everything else are left alone. `amplitudeDeviceId` is an id of the machine, not of the account: it is never saved in a slot and the live value is kept.
+4. **Warn if the IDE is running.** A process named `kiro` (the IDE and its helpers; `kiro-cli` is another name) makes `ide switch` warn with the PIDs: the IDE may keep the old login in memory or write it back. Close and open the IDE after the switch. That name was not measured on every distribution **[A MEDIR]**.
+
+What was **not** proven: a switch in a real IDE (whether it picks up the new files at start, whether a running IDE writes the old token back, whether the refresh token is single-use), what the `-code` variant is and whether the IDE uses it, whether `clientIdHash` tells two users of the same organization apart (if it does not, only one of them can be an account), macOS and Windows (Linux only; the paths are `~/.aws/sso/cache`), and the process name of the IDE. The formats are in [docs/formats.md](docs/formats.md).
+
+**Kiro Crew** is not implemented. It is not installed here, so nothing was observed. Kiro's documentation says Crew uses the kiro-cli account when it has no login of its own; if that is right, `kswap switch` already covers it. This is what the documentation says, **not verified**.
+
 ## Platforms
 
 | Platform | Status |
@@ -174,7 +203,7 @@ uv run --python 3.12 kswap --help                                               
 uv tool install --editable .                                                          # kswap on your PATH, from this folder
 ```
 
-There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser, `autoswitch` is `auto`, `runs` and `pathmap` are `run`, `map` and `unmap`, `tuimodel`, `tuiloop`, `tuiapp` and `tuiscreen` are the dashboard: the state and text, the key loop, the actions and the curses drawing) and `tests/`.
+There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser, `autoswitch` is `auto`, `runs` and `pathmap` are `run`, `map` and `unmap`, `tuimodel`, `tuiloop`, `tuiapp` and `tuiscreen` are the dashboard: the state and text, the key loop, the actions and the curses drawing; `idefiles`, `idestore`, `ide` and `ideprint` are `kswap ide`: the IDE's login files, its roster and slots, the operations and the output) and `tests/`.
 
 **The tests never touch your real login.** They point `HOME`, `XDG_DATA_HOME` and `KSWAP_HOME` at a temporary directory and use a fake kiro-cli (`KSWAP_KIRO_CLI`). When you try something by hand, do the same:
 
@@ -199,7 +228,7 @@ Pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Write 
 - A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing for a moment: kswap writes a note in `pending/` first, and the next command (any command except `help` and `upgrade`) brings `sequence.json` in line and says so on stderr. Nothing is lost.
 - `auto` reads the credit of the active account and counts the reset at the start of the `resets_on` day in UTC; that the credit really resets then is [A MEDIR]. It does not restart a running kiro-cli.
 - The zsh and fish completion scripts are generated and checked for structure only; they were not run in a real zsh or fish.
-- `tui` and `watch` read the credit of the active account through kiro-cli (a few seconds) while they draw "Reading..."; the keys do not respond during that moment. They were tested in a pseudo-terminal with a fake kiro-cli, not in every terminal emulator. Not implemented yet: the other cswap commands (`tokens`, `desktop`, `menubar`, ...). Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+- `tui` and `watch` read the credit of the active account through kiro-cli (a few seconds) while they draw "Reading..."; the keys do not respond during that moment. They were tested in a pseudo-terminal with a fake kiro-cli, not in every terminal emulator. Not implemented yet: the other cswap commands (`tokens`, `desktop`, `menubar`, ...). The Kiro IDE is supported as an experiment (`kswap ide`, not tested with a real switch; see above); Kiro Crew is not implemented. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## License
 

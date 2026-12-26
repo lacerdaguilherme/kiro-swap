@@ -41,6 +41,12 @@ ROOT_EXEMPT = frozenset({"help", "upgrade", "completion"})  # also: no repair of
 COMPLETION_SHELLS = ("bash", "zsh", "fish")
 COMPLETION_ACCOUNTS = "accounts"  # `kswap completion accounts`: what the completion scripts call, not a shell
 PASSTHROUGH_COMMANDS = frozenset({"run", "exec"})  # what follows `--` goes to kiro-cli
+IDE_ALIASES = {"ls": "list", "rm": "remove"}
+IDE_ARGUMENTS = {"list": (0, 0), "status": (0, 0), "add": (0, 0), "switch": (0, 1), "remove": (1, 1)}  # verb -> (fewest, most) after it
+IDE_FLAG_VERBS = {  # dest -> the `ide` verbs it applies to
+    "json": ("list", "status", "switch"), "force": ("switch",), "yes": ("add", "remove"), "force_active": ("remove",),
+    "slot": ("add",), "alias": ("add",),
+}
 
 
 def _takes_value(token: str) -> bool:
@@ -109,6 +115,10 @@ commands:
   completion bash|zsh|fish   print a shell completion script (eval "$(kswap completion bash)")
   map [ACCOUNT [PATH]]       map a directory (default: this one) to an account for `run`; no argument lists them
   unmap [PATH]               drop the mapping of a directory (default: this one)
+  ide list|status|add|switch|remove [ACCOUNT]
+                             EXPERIMENTAL: the Kiro IDE accounts, with numbers and aliases of their own
+                             (ide add [--alias NAME] [--slot N] saves the IDE login; ide switch [ACCOUNT] [--force]
+                             changes it; ide remove ACCOUNT [--yes] [--force-active]; list, status and switch take --json)
   swap A B                   exchange the numbers of two accounts
   move ACCOUNT SLOT          give an account another number
   config [list|get KEY|set KEY VALUE|unset KEY|path]
@@ -228,8 +238,8 @@ def config_verb(operands: list[str]) -> str:
 RULES: tuple[Rule, ...] = (
     Rule("refresh", "--refresh", "'list'", _only("list")),
     Rule("usable_first", "--usable-first", "'list'", _only("list")),
-    Rule("json", "--json", "list, status, switch, auto and config list/get",
-         lambda c, o: c in ("list", "status", "switch", "auto") or (c == "config" and config_verb(o) in ("list", "get"))),
+    Rule("json", "--json", "list, status, switch, auto, config list/get and ide list/status/switch",
+         lambda c, o: c in ("list", "status", "switch", "auto", "ide") or (c == "config" and config_verb(o) in ("list", "get"))),
     Rule("strategy", "--strategy", "'switch' without an account, 'auto' and 'exec'", lambda c, o: (c == "switch" and not o) or c in ("auto", "exec")),
     Rule("once", "--once", "'auto'", _only("auto")),
     Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
@@ -237,12 +247,12 @@ RULES: tuple[Rule, ...] = (
     Rule("with_auto", "--auto", "'tui' and 'watch'", _only("tui", "watch")),
     Rule("cooldown", "--cooldown", "'auto'", _only("auto")),
     Rule("threshold", "--threshold", "'auto'", _only("auto")),
-    Rule("force", "--force", "'import' and 'switch ACCOUNT'", lambda c, o: c == "import" or (c == "switch" and bool(o))),
+    Rule("force", "--force", "'import', 'switch ACCOUNT' and 'ide switch'", lambda c, o: c in ("import", "ide") or (c == "switch" and bool(o))),
     Rule("require_idle", "--require-idle", "'switch'", _only("switch")),
-    Rule("yes", "--yes", "add, remove and purge", _only("add", "remove", "purge")),
-    Rule("force_active", "--force-active", "'remove'", _only("remove")),
-    Rule("slot", "--slot", "'add'", _only("add")),
-    Rule("alias", "--alias", "add and login", _only("add", "login")),
+    Rule("yes", "--yes", "add, remove, purge, ide add and ide remove", _only("add", "remove", "purge", "ide")),
+    Rule("force_active", "--force-active", "'remove' and 'ide remove'", _only("remove", "ide")),
+    Rule("slot", "--slot", "'add' and 'ide add'", _only("add", "ide")),
+    Rule("alias", "--alias", "add, login and ide add", _only("add", "login", "ide")),
     Rule("account", "--account", "'export'", _only("export")),
     Rule("print_secrets", "--print-secrets", "'export'", _only("export")),
     Rule("full", "--full", "'export'", _only("export")),
@@ -263,7 +273,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
     "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
-    "tui": (0, 0, ""), "watch": (0, 0, ""),
+    "tui": (0, 0, ""), "watch": (0, 0, ""), "ide": (1, 2, "VERB"),
     "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "completion": (1, 1, "SHELL"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
 NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")
@@ -292,8 +302,31 @@ def _check_config(operands: list[str]) -> None:
         raise UsageError(f"'config {verb}' takes {CONFIG_OPERANDS[verb]} argument(s) after the action")
 
 
+def ide_verb(operands: list[str]) -> str:
+    """The canonical verb of `kswap ide VERB ...` (`ls` and `rm` are spellings of list and remove)."""
+    return IDE_ALIASES.get(operands[0], operands[0]) if operands else ""
+
+
+def _check_ide(args: argparse.Namespace) -> None:
+    verb = ide_verb(args.operands)
+    if verb not in IDE_ARGUMENTS:
+        raise UsageError(f"unknown ide command {args.operands[0]!r}; use list, status, add, switch or remove")
+    low, high = IDE_ARGUMENTS[verb]
+    given = len(args.operands) - 1
+    if not low <= given <= high:
+        raise UsageError(f"'ide {verb}' takes {'no argument' if high == 0 else 'an ACCOUNT' if low else 'an optional ACCOUNT'}")
+    if given and args.operands[1] == "":
+        raise UsageError(f"'ide {verb}' requires a non-empty ACCOUNT")
+    for dest, verbs in IDE_FLAG_VERBS.items():
+        if _is_set(getattr(args, dest)) and verb not in verbs:
+            flag = next(rule.flag for rule in RULES if rule.dest == dest)
+            raise UsageError(f"{flag} only applies to ide {', ide '.join(verbs)}")
+
+
 def _check_command_specifics(args: argparse.Namespace) -> None:
     command, operands = args.command, args.operands
+    if command == "ide":
+        _check_ide(args)
     if command == "completion" and operands[0] not in (*COMPLETION_SHELLS, COMPLETION_ACCOUNTS):
         raise UsageError(f"unknown shell {operands[0]!r}; use one of {', '.join(COMPLETION_SHELLS)}")
     if command == "exec" and not args.passthrough:

@@ -52,3 +52,18 @@ def test_the_json_documents_are_documented(tmp_path, monkeypatch):
 @pytest.mark.parametrize("word", ["usableAt", "slotProblem", "activeUnverified", "databaseError", "threshold", "whoamiEmail", "databaseIsSymlink"])
 def test_the_optional_fields_are_documented(word):
     assert word in DOC
+
+
+def test_the_ide_json_documents_are_documented(tmp_path, monkeypatch):
+    from helpers_ide import login_files, make_ide_world, write_files
+
+    from kiro_swap import ide, ideprint
+
+    w = make_ide_world(tmp_path, monkeypatch)
+    write_files(w.cache, login_files("a"))
+    ide.add_login(w.store, w.cache, alias="work")
+    listed = ideprint.list_to_json(ide.list_accounts(w.store, w.cache))
+    status = ideprint.status_to_json(ide.status(w.store, w.cache, tmp_path / "proc"))
+    switch = ide.IdeSwitchResult(False, None, None, "already-active", "m").to_dict()
+    keys = {*listed, *listed["accounts"][0], *status, *status["login"], *status["ide"], *switch, "slotProblem", "liveProblem", "loginProblem"}
+    assert _missing(keys) == []

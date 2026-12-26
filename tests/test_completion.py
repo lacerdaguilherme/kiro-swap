@@ -151,6 +151,19 @@ def test_bash_completes_commands_flags_and_values(bash):
 
 
 @needs_bash
+def test_bash_completes_the_ide_verbs_and_their_flags(bash):
+    assert bash("kswap", "ide", "") == ["add", "list", "remove", "status", "switch"]
+    assert bash("kswap", "ide", "sw") == ["switch"]
+    assert bash("kswap", "ide", "add", "--sl") == ["--slot"]
+    assert bash("kswap", "ide", "list", "x") == []  # past the verb nothing is completed
+
+
+def test_zsh_and_fish_offer_the_ide_verbs():
+    assert "'1:verb:(list status add switch remove)'" in completion.script("zsh")
+    assert "__fish_seen_subcommand_from ide' -a 'list status add switch remove'" in completion.script("fish")
+
+
+@needs_bash
 def test_bash_completes_account_names_where_a_command_takes_one(bash, tmp_path):
     make_store(tmp_path / "root", 2, aliases={2: "work"})
     assert bash("kswap", "switch", "") == ["1", "2", "user1@example.com", "user2@example.com", "work"]

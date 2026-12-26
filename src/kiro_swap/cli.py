@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import completion, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
-from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, parse, validate
+from . import completion, ide, ideprint, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
+from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, ide_verb, parse, validate
 from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
+from .idestore import IdeStore
 from .store import UNCLAIMED_CAP, Store
 from .textsafe import printable
 from .usage import UsageCache
@@ -421,6 +422,53 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
     return maintenance.run_upgrade(dict(os.environ))
 
 
+# --- ide (experimental) ---------------------------------------------------------------------------------------
+
+
+def _ide_list(args: argparse.Namespace, rest: list[str]) -> int:
+    result = ide.list_accounts(IdeStore(paths.ide_root()), paths.ide_cache_dir())
+    _json_or(args, lambda: ideprint.list_to_json(result), lambda: ideprint.format_list(result, color=_color()))
+    return EXIT_OK
+
+
+def _ide_status(args: argparse.Namespace, rest: list[str]) -> int:
+    result = ide.status(IdeStore(paths.ide_root()), paths.ide_cache_dir())
+    _json_or(args, lambda: ideprint.status_to_json(result), lambda: ideprint.format_status(result, color=_color()))
+    return EXIT_OK
+
+
+def _ide_add(args: argparse.Namespace, rest: list[str]) -> int:
+    account = ide.add_login(IdeStore(paths.ide_root()), paths.ide_cache_dir(), slot=args.slot, alias=args.alias, confirm=_confirm(args.yes))
+    _out(f"Saved {ide.label(account)}")
+    return EXIT_OK
+
+
+def _ide_switch(args: argparse.Namespace, rest: list[str]) -> int:
+    backups = settings.backup_options()
+    result = ide.switch_to(IdeStore(paths.ide_root()), paths.ide_cache_dir(), target=rest[0] if rest else None, force=args.force,
+                           backups_keep=backups["backups_keep"], backups_max_age_days=backups["backups_max_age_days"])
+    for message in result.warnings:
+        _warn(message)
+    _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
+    return EXIT_OK
+
+
+def _ide_remove(args: argparse.Namespace, rest: list[str]) -> int:
+    confirm = _confirm()
+    confirm_active = (lambda prompt: True) if args.force_active else (confirm or _needs_force_active)
+    account = ide.remove_account(IdeStore(paths.ide_root()), paths.ide_cache_dir(), rest[0], yes=args.yes, confirm=confirm,
+                                 confirm_active=confirm_active)
+    _out(f"Removed {ide.label(account)}")
+    return EXIT_OK
+
+
+IDE_HANDLERS = {"list": _ide_list, "status": _ide_status, "add": _ide_add, "switch": _ide_switch, "remove": _ide_remove}
+
+
+def _cmd_ide(args: argparse.Namespace) -> int:
+    return IDE_HANDLERS[ide_verb(args.operands)](args, args.operands[1:])
+
+
 def _cmd_help(args: argparse.Namespace) -> int:
     sys.stdout.write(build_parser().format_help())
     return EXIT_OK
@@ -429,7 +477,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "ide": _cmd_ide, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }

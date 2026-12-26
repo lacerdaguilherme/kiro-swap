@@ -12,7 +12,7 @@ from kiro_swap.exceptions import ConfigError, LockTimeout, ValidationError
 from kiro_swap.locking import FileLock
 from kiro_swap.store import Store
 
-PURGED = ("sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "backups", "cache", "scratch", "settings.json")
+PURGED = ("sequence.json", "maps.json", "profiles", "credentials", "unclaimed", "pending", "backups", "cache", "scratch", "settings.json", "ide")
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +34,7 @@ def full(tmp_path):
     """A store with every kswap-owned path present, plus a stranger file."""
     st = make_store(tmp_path / "root", 2)
     st.stash_unclaimed(make_rows("orphan"))
-    for name in ("backups", "cache", "scratch", "pending"):
+    for name in ("backups", "cache", "scratch", "pending", "ide"):
         (st.root / name).mkdir()
         (st.root / name / "f.bin").write_text("x")
     (st.root / "settings.json").write_text("{}")

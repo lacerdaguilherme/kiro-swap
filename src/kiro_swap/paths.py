@@ -73,3 +73,13 @@ def profiles_dir() -> Path:
 
 def maps_file() -> Path:
     return data_root() / "maps.json"
+
+
+def ide_root() -> Path:
+    """kswap's own folder for the Kiro IDE accounts (experimental): roster, slots, unclaimed logins, backups."""
+    return data_root() / "ide"
+
+
+def ide_cache_dir() -> Path:
+    """Where the Kiro IDE keeps its login: the AWS SSO cache folder, which other AWS tools share."""
+    return Path.home() / ".aws" / "sso" / "cache"

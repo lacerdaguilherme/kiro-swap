@@ -162,6 +162,24 @@ One object per line (`kswap auto --json` prints a stream; `--once` prints one):
 
 `config get` prints `{"schemaVersion": 1, "key": ..., "value": ..., "isSet": ...}`. `value` is the user's value, else the default.
 
+## Kiro IDE `--json` documents (experimental)
+
+`kswap ide list|status|switch --json`. Same rules as above (`schemaVersion: 1`, fields only grow), plus `"experimental": true`. They never hold a token, refresh token or client secret.
+
+`ide list --json`:
+
+```json
+{"schemaVersion": 1, "experimental": true, "activeAccountNumber": 1, "unclaimed": 0,
+ "accounts": [{"number": 1, "alias": "work", "active": true, "provider": "Enterprise", "authMethod": "IdC",
+               "region": "us-east-2", "startUrl": "https://example.awsapps.com/start", "expiresAt": "2030-01-01T00:00:00.000Z"}]}
+```
+
+`slotProblem` (text) is added to an account whose saved login is missing or unreadable, and `liveProblem` (text) at the top when the IDE's own login files cannot be read. `activeAccountNumber` is `null` when the live IDE login belongs to no account.
+
+`ide status --json`: `loggedIn`, `login` (`provider`, `authMethod`, `region`, `startUrl`, `expiresAt`, `variants`, and `provable`: whether the login carries a start URL and a client id hash, the proof of ownership; `null` without a login), `managed`, `active` (`number`, `alias`, or `null`), `totalManagedAccounts`, `ide` (`running`, `pids`), `unclaimed`, and `loginProblem` when the files cannot be read.
+
+`ide switch --json`: `switched`, `from` and `to` (`number`, `alias`, or `null`), `reason` (`switched`, `activated`, `already-active`, `unmanaged-account`, `only-one-account`, `no-valid-target`), `message`, `warnings`, `ideRunning`.
+
 ## Files kswap keeps
 
 Under `~/.local/share/kiro-swap/` (or `KSWAP_HOME`), all mode `0600` in `0700` directories, written atomically. These are internal, not an interface: do not edit them while kswap runs, and do not depend on their layout.
@@ -176,3 +194,4 @@ Under `~/.local/share/kiro-swap/` (or `KSWAP_HOME`), all mode `0600` in `0700` d
 | `backups/data-YYYYMMDD-HHMMSS.sqlite3` | A copy of kiro-cli's database (or, with `backups.mode accounts`, of its login rows) from before each switch. |
 | `cache/` | Credit readings and the `auto` cooldown. Disposable. |
 | `profiles/`, `maps.json` | `kswap run` profiles and directory mappings. |
+| `ide/` | The Kiro IDE accounts (experimental): its own `sequence.json` (numbers, aliases, owner proof), `credentials/<id>.json` (`schemaVersion`, `savedAt`, `files`: the IDE's login files by name), `unclaimed/` and `backups/<stamp>-<id>/` (copies of the IDE files from before each switch). The IDE's own files in `~/.aws/sso/cache` are not kswap's data. |
