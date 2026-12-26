@@ -122,7 +122,7 @@ def _cmd_switch(args: argparse.Namespace) -> int:
         usages = listing.collect_usage(store, roster, cli, env, _usage_cache(), ttl_seconds=ttl)
     result = switcher.switch_to(store, target=args.operands[0] if args.operands else None, force=args.force,
                                 strategy=strategy, require_idle=args.require_idle, ttl=ttl, usages=usages, cli=cli, env=env,
-                                backups_keep=int(settings.get(None, "backups.keep").value))
+                                **settings.backup_options())
     for message in result.warnings:
         _warn(message)
     _json_or(args, result.to_dict, lambda: printable(result.message, keep_newlines=True))
@@ -152,8 +152,7 @@ def _emit_outcome(args: argparse.Namespace) -> Callable[[autoswitch.Outcome], No
 def _cmd_auto(args: argparse.Namespace) -> int:
     opts = _auto_options(args)
     store, (cli, env) = _store(), _kiro()
-    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(),
-                             backups_keep=int(settings.get(None, "backups.keep").value))
+    ctx = autoswitch.Context(store, cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(), **settings.backup_options())
     emit = _emit_outcome(args)
     if not args.once:
         return autoswitch.run_loop(ctx, opts, emit)
@@ -183,7 +182,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_exec(args: argparse.Namespace) -> int:
     cli, _ = _kiro()
-    ctx = retry.ExecContext(_store(), cli, os.environ, _usage_cache(), _ttl(), backups_keep=int(settings.get(None, "backups.keep").value),
+    ctx = retry.ExecContext(_store(), cli, os.environ, _usage_cache(), _ttl(), backups=settings.backup_options(),
                             strategy=args.strategy or retry.DEFAULT_STRATEGY)
     return retry.exec_with_retry(ctx, args.passthrough)
 

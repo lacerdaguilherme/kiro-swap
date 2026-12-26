@@ -314,14 +314,14 @@ def _save_active(store: Store, roster: Roster, number: int, warnings: list[str])
 
 
 def _perform(
-    store: Store, picked: Account, who: WhoAmI, seen: LoginIdentity, force: bool, backups_keep: int
+    store: Store, picked: Account, who: WhoAmI, seen: LoginIdentity, force: bool, backups: Mapping[str, Any]
 ) -> tuple[Account, _Decision, str]:
     """Under the file lock: one transaction, then the roster's active account."""
     with FileLock(paths.lock_file()):
         roster = store.load()
         target = _same_account(roster, picked)
         decision = _Decision(store, roster, target, who, seen, force)
-        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir(), backups_keep=backups_keep)
+        swap = swap_account_rows(paths.kiro_db(), decision, backup_dir=paths.backups_dir(), **backups)
         reason = _final_reason(decision.reason, swap)
         roster = decision.roster
         if reason != REASON_UNMANAGED and roster.active != target.number:
@@ -339,6 +339,8 @@ def switch_to(
     ttl: float = DEFAULT_TTL_SECONDS,
     usages: Mapping[int, Usage] | None = None,
     backups_keep: int = 5,
+    backups_mode: str = "full",
+    backups_max_age_days: int = 0,
     cli,
     env: Mapping[str, str],
     now: datetime | None = None,
@@ -372,7 +374,8 @@ def switch_to(
         return _no_target(roster, active, pick, warnings, running)
 
     who = _whoami_or_unknown(cli, env, warnings)
-    chosen, decision, reason = _perform(store, pick.account, who, seen, force, backups_keep)
+    chosen, decision, reason = _perform(store, pick.account, who, seen, force,
+                                              {"backups_keep": backups_keep, "backups_mode": backups_mode, "backups_max_age_days": backups_max_age_days})
     warnings.extend(decision.warnings)
     if switched := reason in (REASON_SWITCHED, REASON_ACTIVATED):
         _warn_if_whoami_disagrees(cli, env, chosen, warnings)

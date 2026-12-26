@@ -43,12 +43,14 @@ class Key:
 # Only keys something reads. autoswitch.threshold: autoswitch.resolve_threshold (percent of credit used, the
 # default of accounts without their own `threshold`). usage.cacheSeconds: cli._ttl;
 # strategy.default: cli._strategy. backups.keep starts at 5 because kirodb never prunes below
-# that many backups; the switch path does not read it yet (Ruling in the TK-011 fix delivery:
-# the coordinator wires switch_to(backups_keep=...) after the merge).
+# that many backups; backups.mode ("full": the whole database, "accounts": only the account rows) and
+# backups.maxAgeDays (0: never expire) are read with backups.keep by `backup_options`.
 KEYS: Mapping[str, Key] = {
     "usage.cacheSeconds": Key("int", 300, lo=0, hi=86400),
     "strategy.default": Key("choice", "rotate", choices=("rotate", "best", "next-available")),
     "backups.keep": Key("int", 5, lo=5, hi=100),
+    "backups.mode": Key("choice", "full", choices=("full", "accounts")),
+    "backups.maxAgeDays": Key("int", 0, lo=0, hi=3650),
     "autoswitch.threshold": Key("int", 99, lo=40, hi=99),
 }
 
@@ -183,6 +185,13 @@ def unset(path: Path | None, key: str) -> Item:
     updated = Settings(values={k: v for k, v in current.values.items() if k != key}, unknown=current.unknown)
     _save(path, updated)
     return _item(updated, key)
+
+
+def backup_options() -> dict[str, Any]:
+    """The backup settings as the keyword arguments `switch_to` and `swap_account_rows` take."""
+    current = load()
+    return {"backups_keep": current.value("backups.keep"), "backups_mode": current.value("backups.mode"),
+            "backups_max_age_days": current.value("backups.maxAgeDays")}
 
 
 def to_json(path: Path | None = None, key: str | None = None) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -85,7 +85,7 @@ class ExecContext:
     base_env: Mapping[str, str]
     cache: UsageCache
     ttl: float
-    backups_keep: int = 5
+    backups: Mapping[str, object] = field(default_factory=dict)  # settings.backup_options()
     strategy: str = DEFAULT_STRATEGY
     child: ChildRunner = run_child
     notify: Notify = lambda message: print(f"kswap: {message}", file=sys.stderr)
@@ -117,7 +117,7 @@ def _usages_after_refusal(ctx: ExecContext, failed: dict[int, Account], now: dat
 def _switch_away(ctx: ExecContext, failed: dict[int, Account]) -> switcher.SwitchResult:
     now = datetime.now(timezone.utc)
     usages = _usages_after_refusal(ctx, failed, now)
-    return switcher.switch_to(ctx.store, strategy=ctx.strategy, ttl=ctx.ttl, usages=usages, backups_keep=ctx.backups_keep,
+    return switcher.switch_to(ctx.store, strategy=ctx.strategy, ttl=ctx.ttl, usages=usages, **ctx.backups,
                               cli=ctx.cli, env=kirocli.clean_env(ctx.base_env), now=now)
 
 

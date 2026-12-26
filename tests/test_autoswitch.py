@@ -413,3 +413,20 @@ def test_the_loop_in_a_worker_thread_leaves_the_signals_alone(world, tmp_path):
     worker.join(10)
 
     assert not worker.is_alive() and seen == ["none", "stopped"] and signal.getsignal(signal.SIGTERM) == before
+
+
+def test_the_backup_settings_reach_the_switch_of_auto(world, tmp_path):
+    import sqlite3
+
+    set_live_usage(world, 9900)
+    ctx = replace(make_context(world, tmp_path), backups_mode="accounts")
+    seed(world, ctx.cache, {2: reading(5000), 3: reading(1000)})
+
+    assert run_tick(ctx, Options()).action == "switched"
+
+    (backup,) = (world.root / "backups").iterdir()
+    conn = sqlite3.connect(f"file:{backup}?mode=ro", uri=True)
+    try:
+        assert {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"auth_kv", "state"}
+    finally:
+        conn.close()

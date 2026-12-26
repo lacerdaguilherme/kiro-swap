@@ -17,7 +17,7 @@ import shlex
 import sqlite3
 import urllib.parse
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -38,7 +38,8 @@ _PROFILE_KEY = "api.codewhisperer.profile"
 _BACKUP_RE = re.compile(r"data-(\d{8}-\d{6})(?:-(\d+))?\.sqlite3")
 
 BUSY_TIMEOUT_S = 10.0  # how long BEGIN IMMEDIATE waits for another writer (kiro-cli, another kswap)
-BACKUP_FLOOR = 5  # backups are never pruned below this many
+BACKUP_FLOOR = 5  # backups are never pruned below this many (by count; `backups_max_age_days` is a separate rule)
+BACKUP_MODES = ("full", "accounts")
 
 
 @dataclass(frozen=True)
@@ -211,6 +212,8 @@ def _swap(
     decide: Callable[[AccountRows], AccountRows | None],
     backup_dir: Path | None,
     backups_keep: int,
+    backups_mode: str,
+    backups_max_age_days: int,
 ) -> SwapResult:
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -220,7 +223,7 @@ def _swap(
             _commit(conn, db, opened)
             return SwapResult(False, before, before, None)
         validate_rows(new)
-        backup = _backup(db, backup_dir, backups_keep) if backup_dir is not None else None
+        backup = _backup(db, backup_dir, backups_keep, backups_mode, before, backups_max_age_days) if backup_dir is not None else None
         _replace_rows(conn, new)
         after = _read_rows(conn)
         if after != new:
@@ -240,13 +243,21 @@ def swap_account_rows(
     *,
     backup_dir: Path | None = None,
     backups_keep: int = 5,
+    backups_mode: str = "full",
+    backups_max_age_days: int = 0,
 ) -> SwapResult:
     """Replace the account rows in one BEGIN IMMEDIATE transaction.
+
+    The backup (when `backup_dir` is given) is the whole database (`backups_mode` "full") or only the account
+    rows as they were (`"accounts"`); the oldest are pruned beyond `backups_keep` (at least BACKUP_FLOOR stay)
+    and, when `backups_max_age_days` is above 0, every one older than that many days goes (the new one never).
 
     `decide` runs inside the transaction on the rows just read (so a refresh that finished before
     the lock is seen) and returns the rows to write, or None to change nothing. Any failure leaves
     the account rows as they were; the database file is never copied back or replaced.
     """
+    if backups_mode not in BACKUP_MODES:
+        raise ValueError(f"backups_mode must be one of {', '.join(BACKUP_MODES)}")
     check_writable(db)
     opened = os.path.realpath(db)
     try:
@@ -254,7 +265,7 @@ def swap_account_rows(
     except sqlite3.Error as exc:
         raise DbError(f"cannot open the kiro-cli database {db} for writing: {exc}") from exc
     try:
-        return _swap(conn, db, opened, decide, backup_dir, backups_keep)
+        return _swap(conn, db, opened, decide, backup_dir, backups_keep, backups_mode, backups_max_age_days)
     except sqlite3.Error as exc:
         raise DbError(f"kiro-cli database {db}: {exc}") from exc
     finally:
@@ -264,8 +275,12 @@ def swap_account_rows(
 # --- disaster backup -----------------------------------------------------------------------
 
 
+def _now() -> datetime:
+    return datetime.now()
+
+
 def _timestamp() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S")
+    return _now().strftime("%Y%m%d-%H%M%S")
 
 
 def _create_private_file(backup_dir: Path) -> Path:
@@ -288,17 +303,56 @@ def _backup_key(path: Path) -> tuple[str, int]:
     return match.group(1), int(match.group(2) or 0)
 
 
-def _prune(backup_dir: Path, keep: int, protected: Path) -> None:
-    """Delete the oldest backups beyond max(keep, BACKUP_FLOOR); the file just made is never deleted."""
+def _prune(backup_dir: Path, keep: int, protected: Path, max_age_days: int = 0) -> None:
+    """Delete the oldest backups beyond max(keep, BACKUP_FLOOR), then any older than `max_age_days` (0: none);
+    the file just made is never deleted. Only regular files named like a backup are considered."""
     found = [p for p in backup_dir.iterdir() if _BACKUP_RE.fullmatch(p.name) and p.is_file() and not p.is_symlink()]
     found.sort(key=_backup_key, reverse=True)
     for path in found[max(keep, BACKUP_FLOOR) :]:
         if path != protected:
             path.unlink(missing_ok=True)
+    if max_age_days > 0:
+        cutoff = _now() - timedelta(days=max_age_days)
+        for path in found[: max(keep, BACKUP_FLOOR)]:
+            if path != protected and _backup_time(path) < cutoff:
+                path.unlink(missing_ok=True)
 
 
-def _backup(db: Path, backup_dir: Path, keep: int) -> Path:
-    """Whole-database copy through SQLite's backup API, into a 0600 file in a 0700 directory.
+def _backup_time(path: Path) -> datetime:
+    return datetime.strptime(_backup_key(path)[0], "%Y%m%d-%H%M%S")
+
+
+def _copy_database(db: Path, path: Path) -> None:
+    source = sqlite3.connect(_ro_uri(db), uri=True)
+    target = sqlite3.connect(path)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+
+
+def _copy_account_rows(db: Path, path: Path, rows: AccountRows) -> None:
+    """A database with only the `auth_kv` and `state` tables (their own definitions) holding `rows`."""
+    source = sqlite3.connect(_ro_uri(db), uri=True)
+    try:
+        ddl = [sql for (sql,) in source.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name IN ('auth_kv', 'state')")]
+    finally:
+        source.close()
+    target = sqlite3.connect(path)
+    try:
+        for statement in ddl:
+            target.execute(statement)
+        target.executemany("INSERT INTO auth_kv (key, value) VALUES (?, ?)", list(rows.auth_kv.items()))
+        target.executemany("INSERT INTO state (key, value) VALUES (?, ?)", list(rows.state.items()))
+        target.commit()
+    finally:
+        target.close()
+
+
+def _backup(db: Path, backup_dir: Path, keep: int, mode: str, rows: AccountRows, max_age_days: int) -> Path:
+    """The backup, into a 0600 file in a 0700 directory: the whole database through SQLite's backup API
+    (`mode` "full") or only the account rows `rows` as they are before the write ("accounts").
 
     Runs inside the writer's BEGIN IMMEDIATE, so nothing changes while it copies. The source is a
     separate read-only connection: Connection.backup on the connection that holds the write lock
@@ -310,15 +364,9 @@ def _backup(db: Path, backup_dir: Path, keep: int) -> Path:
     except (OSError, ValidationError) as exc:
         raise DbError(f"cannot create the backup in {backup_dir}: {exc}") from exc
     try:
-        source = sqlite3.connect(_ro_uri(db), uri=True)
-        target = sqlite3.connect(path)
-        try:
-            source.backup(target)
-        finally:
-            target.close()
-            source.close()
+        _copy_account_rows(db, path, rows) if mode == "accounts" else _copy_database(db, path)
     except BaseException:
         path.unlink(missing_ok=True)
         raise
-    _prune(backup_dir, keep, path)
+    _prune(backup_dir, keep, path, max_age_days)
     return path

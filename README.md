@@ -120,7 +120,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
 | `map [ACCOUNT [PATH]]`, `unmap [PATH]` | **Experimental.** Choose the account `run` uses in a directory (no argument: list) |
 | `swap A B`, `move ACCOUNT N` | Renumber accounts |
-| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `autoswitch.threshold` |
+| `config` | `list`, `get`, `set`, `unset`, `path` for `usage.cacheSeconds`, `strategy.default`, `backups.keep`, `backups.mode`, `backups.maxAgeDays`, `autoswitch.threshold` |
 | `export` / `import` | Move accounts between machines. `import --force` keeps a copy of each overwritten login in `unclaimed` (at most 5); it refuses when that would delete older copies, unless you add `--prune-unclaimed` |
 | `unclaimed` | Logins that no account owned when they were replaced (`--purge ID`) |
 | `purge` | Delete everything kswap stores (the kiro-cli login stays); refuses a `KSWAP_HOME` that is not owned by you |
@@ -184,7 +184,7 @@ Pull requests are welcome. Write a test that fails first, keep the suite green, 
 ## Security
 
 - Saved logins are plain text (files 0600, directories 0700), like kiro-cli's own database. There is no encryption yet.
-- **`backups/` holds copies of kiro-cli's whole database**, not only the login: tokens (including those of accounts you later removed) and conversation history. It keeps at least the last 5 (`backups.keep`). Treat it like a credential; `kswap purge` deletes it.
+- **`backups/` holds copies of kiro-cli's whole database**, not only the login: tokens (including those of accounts you later removed) and conversation history. It keeps at least the last 5 (`backups.keep`). Treat it like a credential; `kswap purge` deletes it. Two settings make it smaller and shorter-lived (the defaults do not change anything): `kswap config set backups.mode accounts` copies only the login rows (`auth_kv` and `state` with the same table definitions, so you can read them with `sqlite3`) instead of the whole database, and `kswap config set backups.maxAgeDays 30` deletes backups older than 30 days when the next one is made, even if that leaves fewer than 5 (the new one is always kept; `0`, the default, never expires). A rows-only backup restores the login, not the history.
 - kswap never prints a token, refresh token or client secret, not even with `--debug`.
 - If kiro-cli's `data.sqlite3` is a symlink, kswap reads it but refuses to write, and tells you how to make it a regular file.
 - kswap refuses to run as root outside a container (`KSWAP_ALLOW_ROOT=1` overrides).

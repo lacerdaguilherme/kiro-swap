@@ -85,6 +85,8 @@ class Context:
     ttl: float
     default_threshold: float
     backups_keep: int = 5
+    backups_mode: str = "full"
+    backups_max_age_days: int = 0
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     state_path: Path | None = None
 
@@ -290,7 +292,7 @@ def _leave(ctx: Context, opts: Options, roster: Roster, active: Account, usages:
 
 def _switch(ctx: Context, opts: Options, active: Account, target: Account, reason: str, fields: dict[str, Any]) -> Outcome:
     result = switcher.switch_to(ctx.store, target=str(target.number), ttl=ctx.ttl, backups_keep=ctx.backups_keep,
-                                cli=ctx.cli, env=ctx.env, now=ctx.clock())
+                                backups_mode=ctx.backups_mode, backups_max_age_days=ctx.backups_max_age_days, cli=ctx.cli, env=ctx.env, now=ctx.clock())
     if not result.switched:
         action = ACTION_NONE if result.reason == switcher.REASON_ALREADY_ACTIVE else ACTION_BLOCKED
         return _outcome(ctx, opts, action, result.reason, result.message, warnings=result.warnings, **fields)

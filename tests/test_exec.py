@@ -269,3 +269,18 @@ def test_exec_with_the_next_available_strategy_end_to_end(world, capfd):
 
     assert cli.main(["exec", "--strategy", "next-available", "--", *ARGS]) == 0
     assert _live_tag(world) == "b"
+
+
+def test_the_backup_settings_reach_the_switch(world):
+    import sqlite3
+
+    _kiro(world, exhausted("a"), healthy("b"))
+
+    retry.exec_with_retry(_ctx(world, backups={"backups_mode": "accounts"}), ARGS)
+
+    (backup,) = (world.root / "backups").iterdir()
+    conn = sqlite3.connect(f"file:{backup}?mode=ro", uri=True)
+    try:
+        assert {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} == {"auth_kv", "state"}
+    finally:
+        conn.close()
