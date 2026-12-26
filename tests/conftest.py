@@ -30,6 +30,7 @@ def _no_ambient_passphrase(monkeypatch):
     """No test sees the developer's own KSWAP_PASSPHRASE or keyring."""
     monkeypatch.delenv(keysource.ENV_PASSPHRASE, raising=False)
     monkeypatch.setattr(keysource, "keyring_tool", lambda: None)
+    keysource._remembered.clear()
 
 
 @pytest.fixture(autouse=True)

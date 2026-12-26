@@ -83,9 +83,47 @@ def test_a_created_passphrase_must_read_back(monkeypatch):
         keysource.create_in_keyring()
 
 
-def test_the_keyring_tool_is_looked_up_on_the_path(monkeypatch):
+def test_the_keyring_tool_is_looked_up_on_the_path(monkeypatch, tmp_path):
     monkeypatch.undo()
     from kiro_swap import keysource as fresh
 
-    monkeypatch.setattr(fresh.shutil, "which", lambda name: "/usr/bin/" + name)
-    assert fresh.keyring_tool() == "/usr/bin/secret-tool"
+    real = fake_tool(tmp_path / "bin", "secret-tool")
+    monkeypatch.setenv("PATH", str(real.parent))
+    assert fresh.keyring_tool() == str(real)
+
+
+def test_the_keyring_tool_is_never_taken_from_the_current_directory(monkeypatch, tmp_path):
+    """An empty or relative PATH entry means the current directory: a checkout could plant its own `secret-tool`
+    and receive the new passphrase on stdin."""
+    monkeypatch.undo()
+    from kiro_swap import keysource as fresh
+
+    fake_tool(tmp_path / "work", "secret-tool")
+    monkeypatch.chdir(tmp_path / "work")
+    for path in (":/nonexistent", "", ".:/nonexistent", "bin:/nonexistent", "/nonexistent:"):
+        monkeypatch.setenv("PATH", path)
+        assert fresh.keyring_tool() is None, path
+    real = fake_tool(tmp_path / "bin", "secret-tool")
+    monkeypatch.setenv("PATH", f":.:{real.parent}")
+    assert fresh.keyring_tool() == str(real)
+
+
+def test_the_keyring_is_asked_once_per_process(monkeypatch, tmp_path):
+    tool = fake_tool(tmp_path, "secret-tool", stdout="from-keyring\n")
+    _use(monkeypatch, tool)
+    assert [keysource.find({}).value for _ in range(5)] == ["from-keyring"] * 5
+    assert len(tool_calls(tmp_path, "secret-tool")) == 1
+
+
+def test_a_miss_is_not_remembered_and_storing_forgets_what_was_remembered(monkeypatch, tmp_path):
+    tool = fake_tool(tmp_path, "secret-tool", stdout="", rc=1)
+    _use(monkeypatch, tool)
+    assert keysource.find({}) is None and keysource.find({}) is None
+    assert len(tool_calls(tmp_path, "secret-tool")) == 2
+    ok = fake_tool(tmp_path / "ok", "secret-tool", stdout="first\n")
+    _use(monkeypatch, ok)
+    assert keysource.keyring_lookup() == "first"
+    keysource.keyring_store("second")  # the stored value must be read afresh
+    assert len(tool_calls(tmp_path / "ok", "secret-tool")) == 2
+    keysource.keyring_lookup()
+    assert len(tool_calls(tmp_path / "ok", "secret-tool")) == 3
