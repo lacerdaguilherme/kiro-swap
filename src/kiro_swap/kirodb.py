@@ -363,14 +363,25 @@ def _write_plain_backup(db: Path, path: Path, mode: str, rows: AccountRows) -> N
         target.close()
 
 
+def _has_serialize() -> bool:
+    return hasattr(sqlite3.Connection, "serialize")  # new in Python 3.11
+
+
 def _write_sealed_backup(db: Path, path: Path, mode: str, rows: AccountRows, cipher: Cipher) -> None:
-    """The backup built in memory, sealed, and written over the placeholder `path` (atomic)."""
-    target = sqlite3.connect(":memory:")
-    try:
-        _build_backup(db, target, mode, rows)
-        image = target.serialize()
-    finally:
-        target.close()
+    """The backup sealed and written over the placeholder `path` (atomic).
+
+    Built in memory; Python 3.10 cannot serialize a database, so there it is built in `path` itself (a
+    0600 file in a 0700 directory) and read back, then replaced by the sealed copy."""
+    if _has_serialize():
+        target = sqlite3.connect(":memory:")
+        try:
+            _build_backup(db, target, mode, rows)
+            image = target.serialize()
+        finally:
+            target.close()
+    else:
+        _write_plain_backup(db, path, mode, rows)
+        image = path.read_bytes()
     atomic_write_text(path, cipher.seal(image))
 
 

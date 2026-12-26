@@ -96,3 +96,18 @@ def test_other_files_in_the_backup_folder_and_symlinks_are_left_alone(crypto, tm
     encryption.enable(w.root)
     assert (folder / "notes.txt").read_text() == "mine" and real.read_bytes()[:6] == b"SQLite"
     assert sorted(p.name for p in folder.iterdir()) == ["data-20250101-000000.sqlite3", "notes.txt"]
+
+
+def test_a_sealed_backup_is_made_without_sqlite_serialize_on_python_3_10(crypto, tmp_path, monkeypatch):
+    """`Connection.serialize` is new in 3.11: the backup is then built in its private file and replaced by the sealed copy."""
+    monkeypatch.setattr(kirodb, "_has_serialize", lambda: False)
+    w = make_world(tmp_path, monkeypatch)
+    encryption.enable(w.root)
+    go(w)
+    backup = paths.backups_dir() / _names()[0]
+    assert b"FAKE-ACCESS" not in backup.read_bytes() and oct(backup.stat().st_mode & 0o777) == "0o600"
+    conn = _read_sealed(backup, w)
+    try:
+        assert conn.execute("SELECT count(*) FROM auth_kv WHERE key = 'kirocli:odic:token'").fetchone()[0] == 1
+    finally:
+        conn.close()
