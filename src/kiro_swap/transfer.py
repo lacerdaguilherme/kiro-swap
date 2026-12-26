@@ -31,7 +31,7 @@ from .kirodb import read_account_rows, validate_rows
 from .locking import FileLock
 from .models import TOKEN_KEYS, Account, AccountRows, Usage, normalize_alias, normalize_priority, normalize_threshold
 from .store import UNCLAIMED_CAP, Roster, Store
-from .textsafe import is_clean
+from .textsafe import is_clean, is_safe_word
 from .usage import UsageCache, parse_timestamp, reading_from_dict
 from .i18n import N_, _
 
@@ -220,6 +220,14 @@ def _text(entry: Mapping, key: str, *, nullable: bool) -> str | None:
     return value
 
 
+def _email(entry: Mapping) -> str:
+    """The e-mail, as a plain word: it ends up in shell completion and in terminal output."""
+    value = _text(entry, "email", nullable=False)
+    if not is_safe_word(value):
+        raise ValidationError(_("field 'email' may only contain letters, digits and '@', '.', '_', '+', '-'"))
+    return value
+
+
 def _rows(raw: Any) -> AccountRows:
     if not isinstance(raw, dict) or set(raw) - set(_ROW_GROUPS):
         raise ValidationError(_("'rows' must hold only auth_kv and state"))
@@ -248,7 +256,7 @@ def _incoming(entry: Any) -> _Incoming:
     alias, threshold = entry.get("alias"), entry.get("threshold")
     usage = None if entry.get("usage") is None else _reading(entry["usage"])
     return _Incoming(
-        email=_text(entry, "email", nullable=False),
+        email=_email(entry),
         start_url=_text(entry, "startUrl", nullable=True),
         region=_text(entry, "region", nullable=True),
         profile_arn=_text(entry, "profileArn", nullable=True),

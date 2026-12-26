@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -61,6 +62,20 @@ def test_account_and_path_positions():
 def test_account_words_lists_numbers_aliases_and_emails(tmp_path):
     store = make_store(tmp_path / "root", 2, aliases={2: "work"})
     assert completion.account_words(store) == ["1", "user1@example.com", "2", "work", "user2@example.com"]
+
+
+def test_account_words_drops_anything_that_a_shell_could_expand(tmp_path):
+    store = make_store(tmp_path / "root", 1, aliases={1: "work"})
+    roster = store.load()
+    for email in ("x@y.z$(touch${IFS}/tmp/p)", "a`id`@b.c", "a;b@c.d", "a'b@c.d", "a\\b@c.d", "a*@c.d", "a~@c.d"):
+        roster.accounts[1] = dataclasses.replace(roster.accounts[1], email=email)
+        store.save(roster)
+        assert completion.account_words(store) == ["1", "work"], email
+
+
+def test_the_bash_script_never_passes_account_words_through_compgen():
+    text = completion.script("bash")
+    assert 'compgen -W "$(_kswap_accounts)"' not in text and "$(_kswap_accounts)" not in text
 
 
 def test_account_words_is_empty_without_a_roster_or_with_a_broken_one(tmp_path):
@@ -173,6 +188,18 @@ def test_bash_completes_account_names_where_a_command_takes_one(bash, tmp_path):
     assert bash("kswap", "swap", "1", "") == ["1", "2", "user1@example.com", "user2@example.com", "work"]
     assert bash("kswap", "list", "") == []  # `list` takes no account
     assert bash("kswap", "--debug", "switch", "w") == ["work"]  # a leading flag does not hide the command
+
+
+@needs_bash
+def test_bash_matches_account_words_literally_and_never_expands_them(bash, tmp_path):
+    # even a word that got past every filter must be compared as text, never expanded by compgen -W
+    marker = tmp_path / "pwned"
+    shim = tmp_path / "bin" / "kswap"
+    shim.write_text(f"#!/bin/sh\nprintf '%s\\n' 'x@y.z$(touch${{IFS}}{marker})' 'x@plain' 'ab*'\n")
+    assert bash("kswap", "switch", "x@") == ["x@plain", f"x@y.z$(touch${{IFS}}{marker})"]
+    assert bash("kswap", "switch", "a*") == []  # the cursor text is not a glob either
+    assert bash("kswap", "export", "o.json", "--account", "x@p") == ["x@plain"]
+    assert not marker.exists()
 
 
 @needs_bash

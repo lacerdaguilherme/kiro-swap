@@ -2268,3 +2268,7 @@ msgstr "{flag} só vale para ide {verbs}"
 #: paths.py
 msgid "cannot find your home folder; set HOME (or KSWAP_HOME and XDG_DATA_HOME)"
 msgstr "não foi possível achar a sua pasta pessoal; defina HOME (ou KSWAP_HOME e XDG_DATA_HOME)"
+
+#: transfer.py
+msgid "field 'email' may only contain letters, digits and '@', '.', '_', '+', '-'"
+msgstr "o campo 'email' só pode ter letras, dígitos e '@', '.', '_', '+', '-'"
