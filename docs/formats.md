@@ -42,7 +42,7 @@ Written by `kswap export PATH` (or `-` for stdout, which needs `--print-secrets`
 | `exportedAt` | text | UTC, informational. |
 | `accounts` | list | Not empty. Order is the rotation order. |
 | `accounts[].number` | integer | The slot number on the machine that exported. Informational: import gives the account the next free number. |
-| `email` | text | Required, not empty. |
+| `email` | text | Required, not empty, and only ASCII letters, digits and `@ . _ + -` (it is offered to shell completion, so nothing a shell could expand is accepted). |
 | `startUrl`, `region`, `profileArn`, `kiroCliVersion` | text or `null` | Metadata of the account. |
 | `fingerprint` | text or `null` | First 16 hex digits of `sha256(client_id)` of the OIDC registration in the rows. Import checks that it matches `rows`. |
 | `tokenType` | text | `odic`, `social` or `external-idp` (`odic` is kiro-cli's own spelling). Must match the token in `rows`. |
@@ -64,7 +64,7 @@ Adds fields that a plain export leaves out:
 | `settings` | top level | The settings the user has set (`kswap config`), as `{"key": value}`. Keys that were never set are not listed. |
 | `usage` | each account, when a reading is cached | The last credit reading: `status`, `used`, `limit`, `percent`, `plan`, `resetsOn`, `overages`, `fetchedAt`, `semantics`. |
 
-`import` takes a `settings` key only if it is one this kswap knows and its value is valid (otherwise the whole import is refused); a key that is already set here is kept unless `--force`. A `usage` reading goes to the credit cache when this machine has none for the account, or an older one. Never exported, because they belong to one machine: unclaimed logins, `maps.json`, `kswap run` profiles, backups and the `auto` cooldown.
+`import` reads `settings` only with `--with-settings`. It takes a key only if it is one this kswap knows and its value is valid (otherwise the whole import is refused), never a `backups.*` key, and a key that is already set here is kept unless `--force`. A `usage` reading goes to the credit cache when this machine has none for the account, or an older one. Never exported, because they belong to one machine: unclaimed logins, `maps.json`, `kswap run` profiles, backups and the `auto` cooldown.
 
 ### What import checks
 
@@ -186,7 +186,7 @@ One object per line (`kswap auto --json` prints a stream; `--once` prints one):
 
 Off until `kswap encryption enable`. Nothing below holds a passphrase or a plain token.
 
-`encryption.json` (in the kswap data root) is the state: `{"schemaVersion": 1, "created": "...", "kdf": {"name": "scrypt", "n": 32768, "r": 8, "p": 1, "salt": "<base64>"}, "wrapped": <envelope>}`. `wrapped` is the random 32-byte data key, sealed under the key derived from the passphrase. A reader refuses `n` above 131072, `r` above 8 and `p` above 4.
+`encryption.json` (in the kswap data root) is the state: `{"schemaVersion": 1, "created": "...", "kdf": {"name": "scrypt", "n": 131072, "r": 8, "p": 1, "salt": "<base64>"}, "wrapped": <envelope>}`. `wrapped` is the random 32-byte data key, sealed under the key derived from the passphrase. New seals use `n` 131072 (2**17); states and exports made earlier have 32768 and still open. A reader refuses `n` above 1048576 (2**20), `r` above 8 and `p` above 4.
 
 A sealed file is one line of JSON, an envelope: `{"kswapEncrypted": 1, "nonce": "<base64, 12 bytes>", "data": "<base64: AES-256-GCM ciphertext followed by the 16-byte tag>"}`. The associated data is the text `kiro-swap file v1` for files, `kiro-swap data key v1` for the wrapped key and `kiro-swap export v1` for an export. A sealed export also carries the `kdf` object (same shape as above) so that it opens anywhere with the passphrase.
 
