@@ -5,6 +5,7 @@ All notable changes to kiro-swap. The format follows [Keep a Changelog](https://
 ## [Unreleased]
 
 ### Added
+- `kswap tui` and `kswap watch` (curses, nothing to install): a dashboard of the accounts with credit, reset, alias, threshold and notes. `tui`: `up`/`down`/`j`/`k`, `Enter` switches (the code of `switch`), `r`, `d` enable/disable, `a` auto, `w` watch, `q`. `watch`: a live read-only panel (`--interval`, default 30; `--auto` lets it switch like `auto`). `kswap` alone on a terminal opens `tui`. A missing `_curses`, `TERM` unset or `dumb`, no TTY or a terminal under 40x8 give a one-line message and exit `1`.
 - `kswap exec -- ARGS`: runs kiro-cli on the live login and, when it exits with `1` and `UsageLimitReachedError` on stderr, switches (`--strategy best` by default, or `next-available`) and runs the same arguments again, once per account that is left. It skips accounts a `kswap run` holds, passes stderr through, returns the last exit code and never adds `--resume`.
 - `kswap export --full` (settings you set, each account's last credit reading, the active number) and `kswap import -` (read the export from standard input).
 - `kswap completion bash|zsh|fish`: completion scripts generated from the parser, completing commands, flags, values, `config` keys, files and account numbers, aliases and e-mails.

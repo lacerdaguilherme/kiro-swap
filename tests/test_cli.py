@@ -805,9 +805,8 @@ def test_st_006_ac_1_the_kiro_cli_environment_is_clean_and_resolved_by_kirocli(t
 
 NOT_IMPLEMENTED = [
     ["tokens"], ["desktop"], ["menubar"], ["import-usage", "x.json"], ["add-token"],
-    ["rc"], ["remote-control"], ["tui"], ["watch"],
-    ["--tui"], ["--watch"], ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
-    ["--json", "tui"],
+    ["rc"], ["remote-control"],
+    ["--menubar"], ["--add-token", "tok"], ["--import-usage", "x.json"],
     ["list", "--model", "x"], ["switch", "--strategy", "best", "--model", "x"], ["login", "--sso"], ["login", "--browser"],
 ]
 

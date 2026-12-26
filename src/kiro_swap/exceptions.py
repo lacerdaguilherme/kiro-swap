@@ -59,3 +59,7 @@ class KiroCliRunning(KswapError):
 
 class AccountBusy(KswapError):
     """A `kswap run` is in progress for the account, so it cannot be switched to or removed now."""
+
+
+class TerminalUnavailable(KswapError):
+    """`tui` or `watch` needs a terminal that curses can drive, and this one cannot be."""

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import __version__, accounts, autoswitch, json_output, pathmap, runs, kirocli, listing, maintenance, paths, printer
-from . import completion, retry, settings, switcher, transfer
+from . import completion, retry, settings, switcher, transfer, tuiapp, tuimodel, tuiscreen
 from .cliparse import PROG, ROOT_EXEMPT, UsageError, build_parser, config_verb, parse, validate
 from .exceptions import ConfigError, KswapError, ValidationError
 from .locking import FileLock
@@ -159,6 +159,23 @@ def _cmd_auto(args: argparse.Namespace) -> int:
     outcome = autoswitch.run_tick(ctx, opts)
     emit(outcome)
     return outcome.exit_code
+
+
+def _dashboard(args: argparse.Namespace, mode: str) -> int:
+    """`tui` and `watch`: the same services as `auto` and `switch`, a terminal on top."""
+    cli, env = _kiro()
+    options = _auto_options(args)
+    interval = options.interval if args.interval is not None else tuiapp.DEFAULT_INTERVAL
+    services = tuiapp.Services(_store(), cli, env, _usage_cache(), _ttl(), autoswitch.default_threshold(), settings.backup_options(), options)
+    return tuiscreen.launch(tuiapp.Dashboard(services), mode=mode, interval=interval, auto=args.with_auto)
+
+
+def _cmd_tui(args: argparse.Namespace) -> int:
+    return _dashboard(args, tuimodel.MODE_TUI)
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    return _dashboard(args, tuimodel.MODE_WATCH)
 
 
 def _roster_account(store: Store, target: str):
@@ -412,7 +429,7 @@ def _cmd_help(args: argparse.Namespace) -> int:
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_list, "status": _cmd_status, "switch": _cmd_switch, "add": _cmd_add, "login": _cmd_login,
     "remove": _cmd_remove, "disable": _cmd_disable, "enable": _cmd_enable, "alias": _cmd_alias,
-    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
+    "priority": _cmd_priority, "threshold": _cmd_threshold, "auto": _cmd_auto, "tui": _cmd_tui, "watch": _cmd_watch, "run": _cmd_run, "exec": _cmd_exec, "completion": _cmd_completion, "map": _cmd_map, "unmap": _cmd_unmap, "swap": _cmd_swap, "move": _cmd_move, "config": _cmd_config,
     "export": _cmd_export, "import": _cmd_import, "unclaimed": _cmd_unclaimed, "purge": _cmd_purge,
     "upgrade": _cmd_upgrade, "help": _cmd_help,
 }
@@ -457,7 +474,9 @@ def _run(args: argparse.Namespace) -> int:
     if args.command is None:
         if not sys.stdout.isatty():
             raise UsageError(f"no command given; try '{PROG} help'")
-        return _cmd_help(args)
+        if not sys.stdin.isatty():
+            return _cmd_help(args)
+        args.command = "tui"  # kswap alone on a terminal opens the dashboard
     if args.command not in ROOT_EXEMPT:
         _refuse_root()
         for number in _store().repair_pending():  # a kswap killed mid-write left a slot ahead of the roster

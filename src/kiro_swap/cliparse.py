@@ -33,7 +33,7 @@ SUBCOMMAND_ALIASES = {"ls": "list", "rm": "remove", "update": "upgrade"}
 GLOBAL_LEADING_FLAGS = ("--debug", "--json")  # may come before a legacy flag
 NOT_IMPLEMENTED = frozenset({
     "tokens", "desktop", "menubar", "import-usage", "add-token", "rc",
-    "remote-control", "tui", "watch",
+    "remote-control",
 })
 NOT_IMPLEMENTED_FLAGS = (("model", "--model"), ("sso", "--sso"), ("browser", "--browser"))
 FIRST_ARGUMENT_ONLY = frozenset({"alias", "priority", "threshold", "swap", "move", "config", "unclaimed"})
@@ -94,6 +94,13 @@ commands:
   auto [--once]              leave the active account when its credit passes the limit (threshold)
                              [--interval S] [--threshold PCT] [--cooldown S] [--strategy best|next-available]
                              [--dry-run] [--json]; --once exits 0 switched, 1 error, 2 nothing to do, 3 blocked
+  tui [--interval S] [--auto]
+                             a terminal dashboard (the same as `kswap` alone on a terminal): up/down or j/k move,
+                             Enter switches, r reads again, d disables or enables, a turns auto on or off, w opens
+                             the watch, q quits; --auto starts with auto on (needs Python's curses module)
+  watch [--interval S] [--auto]
+                             a live, read-only panel of the accounts and their credits (r reads now, q quits);
+                             --auto also lets it switch, like `kswap auto` (default interval 30 s)
   run [ACCOUNT] [-- ARGS]    EXPERIMENTAL: run kiro-cli as ACCOUNT in this process only (the login stays as it is);
                              without ACCOUNT, the one mapped to this directory
   exec -- ARGS              run kiro-cli on the live login; when it fails for lack of credit (UsageLimitReachedError),
@@ -120,7 +127,7 @@ ACCOUNT is a number, an alias or an e-mail. Exit codes: 0 ok, 1 error, 2 usage, 
 _BOOLEANS = (
     "--json", "--debug", "--refresh", "--usable-first", "--force", "--require-idle", "--yes", "--force-active",
     "--print-secrets", "--unset", "--use-device-flow", "--once", "--dry-run", "--prune-unclaimed", "--full",
-)
+)  # (--auto is added apart: its dest is `with_auto`, `auto` being a command)
 _VALUES = ("--alias", "--account", "--identity-provider", "--region", "--license", "--social",
            "--interval", "--cooldown", "--threshold")
 
@@ -136,6 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument(flag, action="store_true", help=_FLAG_HELP.get(flag, "see the commands below"))
     for flag in _VALUES:
         parser.add_argument(flag, help=_FLAG_HELP.get(flag, "see the commands below"))
+    parser.add_argument("--auto", dest="with_auto", action="store_true", help=_FLAG_HELP["--auto"])
     parser.add_argument("--strategy", choices=("best", "next-available"), help="switch, auto: pick by credits instead of rotating")
     parser.add_argument("--slot", type=int, metavar="N", help="add: the number to store the account under")
     parser.add_argument("--purge", dest="purge_id", metavar="ID", help="unclaimed: delete one login")
@@ -167,7 +175,8 @@ _FLAG_HELP = {
     "--use-device-flow": "login: device code instead of the browser",
     "--once": "auto: check once and exit (0 switched, 1 error, 2 nothing to do, 3 blocked)",
     "--dry-run": "auto: say what would be switched, change nothing",
-    "--interval": "auto: seconds between checks (default 60)",
+    "--interval": "auto: seconds between checks (default 60); tui, watch: seconds between readings (default 30)",
+    "--auto": "tui, watch: switch by itself at each account's threshold, like `kswap auto`",
     "--cooldown": "auto: seconds to wait after a switch before another (default 300)",
     "--threshold": "auto: percent of credit used that triggers a switch (40-99.9; default per account, then config)",
 }
@@ -224,7 +233,8 @@ RULES: tuple[Rule, ...] = (
     Rule("strategy", "--strategy", "'switch' without an account, 'auto' and 'exec'", lambda c, o: (c == "switch" and not o) or c in ("auto", "exec")),
     Rule("once", "--once", "'auto'", _only("auto")),
     Rule("dry_run", "--dry-run", "'auto'", _only("auto")),
-    Rule("interval", "--interval", "'auto'", _only("auto")),
+    Rule("interval", "--interval", "auto, tui and watch", _only("auto", "tui", "watch")),
+    Rule("with_auto", "--auto", "'tui' and 'watch'", _only("tui", "watch")),
     Rule("cooldown", "--cooldown", "'auto'", _only("auto")),
     Rule("threshold", "--threshold", "'auto'", _only("auto")),
     Rule("force", "--force", "'import' and 'switch ACCOUNT'", lambda c, o: c == "import" or (c == "switch" and bool(o))),
@@ -253,6 +263,7 @@ OPERANDS: dict[str, tuple[int, int, str]] = {
     "alias": (0, 2, "ACCOUNT"), "priority": (0, 2, "ACCOUNT"), "threshold": (0, 2, "ACCOUNT"), "swap": (2, 2, "ACCOUNT"), "move": (2, 2, "ACCOUNT"),
     "config": (0, 3, "VERB"), "export": (1, 1, "PATH"), "import": (1, 1, "PATH"), "unclaimed": (0, 0, ""),
     "purge": (0, 0, ""), "upgrade": (0, 0, ""), "auto": (0, 0, ""),
+    "tui": (0, 0, ""), "watch": (0, 0, ""),
     "run": (0, 1, "ACCOUNT"), "exec": (0, 0, ""), "completion": (1, 1, "SHELL"), "map": (0, 2, "ACCOUNT"), "unmap": (0, 1, "PATH"), "help": (0, 99, ""),
 }
 NON_EMPTY = ("remove", "disable", "enable", "switch", "export", "import", "run", "map")

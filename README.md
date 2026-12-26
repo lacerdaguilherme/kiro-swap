@@ -81,6 +81,8 @@ The scripts are generated from the command line parser, so they always match thi
 kswap switch --strategy best --json
 ```
 
+**See and switch from a terminal: `kswap tui` and `kswap watch`.** `kswap` alone on a terminal (stdin and stdout both a TTY) opens `kswap tui`; without a terminal it still answers `no command given`. The `tui` lists every account with its plan, credits, percent used, reset date, alias, threshold (in parentheses when it is the `autoswitch.threshold` setting rather than the account's own) and notes (`disabled`, `exhausted`, `stale`...). Keys: `up`/`down` or `j`/`k` move, `Enter` switches to the account under the cursor, `r` reads the credits again, `d` disables or enables it, `a` turns `auto` on or off, `w` opens the watch (`t` comes back), `q` quits. `kswap watch` is the same table as a live panel that reads the credits again every `--interval` seconds (default 30) and is **read-only**: only `r` and `q` do anything, unless you start it with `--auto`. With `--auto` (or `a` in the `tui`) each reading is preceded by the same check `kswap auto` makes (the account's own threshold, then `autoswitch.threshold`; strategy from `strategy.default`; the same cooldown) and a switch it makes is reported in the message line. Every change goes through the code of the commands: Enter is `switch ACCOUNT` (the file lock, the refusal of an account a `kswap run` holds, the backup), `d` is `disable`/`enable`. It uses Python's `curses` module, so there is nothing to install; if the module is missing, `TERM` is unset or `dumb`, there is no TTY or the terminal is smaller than 40x8, kswap says so in one line and exits `1` (use `list` and `status` there). `Ctrl-C` and SIGTERM put the terminal back and exit `130`.
+
 **Run again on another account: `kswap exec`.** `kswap exec -- chat --no-interactive "..."` runs `kiro-cli` with those arguments on the live login. When it exits with `1` and `UsageLimitReachedError` on stderr, kswap marks that account as exhausted, switches with `--strategy best` (or `next-available`), and runs the **same arguments** again, once per account that is left (an account that refused is not tried twice, so it always ends). stdout and stdin are yours, stderr is passed through as it arrives, and the exit code is the last run's. `--resume` is never added for you: the arguments are repeated as you typed them. It skips an account that a `kswap run` is using, and, like `auto` with an exhausted account, it does not wait for the cooldown (the switch is recorded, so a later `auto` waits from it). It is meant for scripts and `--no-interactive`; for a terminal session use plain `kiro-cli` or `kswap run`.
 
 **Switch by itself: `kswap auto`.** It reads the credits of the **active** account from kiro-cli (never the cache) and switches when the percent **used** reaches the limit, or the account is exhausted. The limit is, in this order: `--threshold PCT`, the account's own `kswap threshold ACCOUNT PCT`, then the setting `autoswitch.threshold` (default 99). A candidate that is itself at or over its own limit is not chosen.
@@ -115,6 +117,7 @@ kswap auto --interval 120 --cooldown 600 --strategy next-available --json
 | `alias`, `priority` | Alias (lowercase, not numeric) and priority 0-1000 |
 | `threshold [ACCOUNT] [PCT]` | Percent of credit **used** at which `auto` leaves the account (40-99.9). No argument lists them; `--unset` clears one |
 | `auto` | Switch away from the active account at its limit: `--once`, `--interval S`, `--threshold PCT`, `--cooldown S`, `--strategy best\|next-available`, `--dry-run`, `--json` |
+| `tui`, `watch` | Terminal dashboard (curses): `tui` lists accounts and switches, `watch` is a live read-only panel. `--interval S` (default 30), `--auto`. `kswap` alone on a terminal opens `tui` |
 | `completion bash\|zsh\|fish` | Print a shell completion script |
 | `exec -- ARGS` | Run kiro-cli on the live login; on `UsageLimitReachedError` switch (`--strategy best\|next-available`) and run the same ARGS again, once per account left |
 | `run [ACCOUNT] [-- ARGS]` | **Experimental.** Run kiro-cli as that account in this process only |
@@ -171,7 +174,7 @@ uv run --python 3.12 kswap --help                                               
 uv tool install --editable .                                                          # kswap on your PATH, from this folder
 ```
 
-There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser, `autoswitch` is `auto`, `runs` and `pathmap` are `run`, `map` and `unmap`) and `tests/`.
+There are no runtime dependencies (Python standard library only). The build tool is hatchling. Layout: `src/kiro_swap/` (one module per concern: `kirodb` reads and replaces the account rows, `switcher` and `accounts` hold the logic, `cli` is the parser, `autoswitch` is `auto`, `runs` and `pathmap` are `run`, `map` and `unmap`, `tuimodel`, `tuiloop`, `tuiapp` and `tuiscreen` are the dashboard: the state and text, the key loop, the actions and the curses drawing) and `tests/`.
 
 **The tests never touch your real login.** They point `HOME`, `XDG_DATA_HOME` and `KSWAP_HOME` at a temporary directory and use a fake kiro-cli (`KSWAP_KIRO_CLI`). When you try something by hand, do the same:
 
@@ -196,7 +199,7 @@ Pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Write 
 - A power loss between saving a slot and saving `sequence.json`, when the login fingerprint changes, leaves them disagreeing for a moment: kswap writes a note in `pending/` first, and the next command (any command except `help` and `upgrade`) brings `sequence.json` in line and says so on stderr. Nothing is lost.
 - `auto` reads the credit of the active account and counts the reset at the start of the `resets_on` day in UTC; that the credit really resets then is [A MEDIR]. It does not restart a running kiro-cli.
 - The zsh and fish completion scripts are generated and checked for structure only; they were not run in a real zsh or fish.
-- Not implemented yet: `tui`, `watch`. Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
+- `tui` and `watch` read the credit of the active account through kiro-cli (a few seconds) while they draw "Reading..."; the keys do not respond during that moment. They were tested in a pseudo-terminal with a fake kiro-cli, not in every terminal emulator. Not implemented yet: the other cswap commands (`tokens`, `desktop`, `menubar`, ...). Kiro IDE and Kiro Crew support are planned. Full list: [to-do](https://github.com/lacerdaguilherme/kiro-swap/wiki/To-do).
 
 ## License
 
